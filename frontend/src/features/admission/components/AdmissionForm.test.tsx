@@ -55,6 +55,96 @@ describe('AdmissionForm', () => {
       }, { timeout: 2000 });
     });
 
+    it('rechaza un teléfono con letras aunque tenga 10 caracteres', async () => {
+      const user = userEvent.setup();
+      render(<AdmissionForm />);
+
+      const nextButton = screen.getByRole('button', { name: /Siguiente/i });
+      const phoneInput = screen.getByLabelText(/Teléfono de Contacto/i);
+
+      // Datos válidos excepto el teléfono, que tiene 10 caracteres pero son letras
+      await user.type(screen.getByLabelText(/DNI/i), '12345678901');
+      await user.type(screen.getByLabelText(/Nombre/i), 'Juan');
+      await user.type(screen.getByLabelText(/Apellido/i), 'Pérez');
+      await user.type(screen.getByLabelText(/Fecha de Nacimiento/i), '1990-01-01');
+      await user.type(phoneInput, 'aaaaaaaaaa');
+
+      // El campo no es numérico: el error aparece y el botón de avance permanece deshabilitado
+      await waitFor(() => {
+        expect(screen.getByText(/Teléfono debe contener solo dígitos/i)).toBeInTheDocument();
+        expect(nextButton).toBeDisabled();
+      });
+
+      // Al reemplazar por dígitos válidos, el error desaparece y el botón se habilita
+      // (phone era lo único bloqueando el avance del paso)
+      await user.clear(phoneInput);
+      await user.type(phoneInput, '1234567890');
+
+      await waitFor(() => {
+        expect(screen.queryByText(/Teléfono debe contener solo dígitos/i)).not.toBeInTheDocument();
+        expect(nextButton).not.toBeDisabled();
+      });
+    });
+
+    it('rechaza un contacto de emergencia con letras aunque tenga 10 caracteres', async () => {
+      const user = userEvent.setup();
+      render(<AdmissionForm />);
+
+      // --- Paso 1: Identificación (válido) ---
+      await user.type(screen.getByLabelText(/DNI/i), '12345678901');
+      await user.type(screen.getByLabelText(/Nombre/i), 'Juan');
+      await user.type(screen.getByLabelText(/Apellido/i), 'Pérez');
+      await user.type(screen.getByLabelText(/Fecha de Nacimiento/i), '1990-01-01');
+      await user.type(screen.getByLabelText(/Teléfono de Contacto/i), '1234567890');
+
+      const nextButtonStep1 = screen.getByRole('button', { name: /Siguiente/i });
+      await waitFor(() => expect(nextButtonStep1).not.toBeDisabled());
+      await user.click(nextButtonStep1);
+
+      // --- Paso 2: Signos Vitales (valores por defecto ya válidos; se dispara el watch
+      // con un cambio para que el botón de avance se habilite) ---
+      await waitFor(() => {
+        expect(screen.getByText('Signos Vitales')).toBeInTheDocument();
+      });
+      const tempInput = screen.getByLabelText(/Temperatura/i);
+      await user.clear(tempInput);
+      await user.type(tempInput, '36.5');
+      const nextButtonStep2 = screen.getByRole('button', { name: /Siguiente/i });
+      await waitFor(() => expect(nextButtonStep2).not.toBeDisabled());
+      await user.click(nextButtonStep2);
+
+      // --- Paso 3: Historia Médica ---
+      await waitFor(() => {
+        expect(screen.getByText('Historia Médica')).toBeInTheDocument();
+      });
+
+      // Síntomas válidos (mínimo 10 caracteres)
+      await user.type(screen.getByLabelText(/Síntomas Actuales/i), 'Dolor de cabeza persistente');
+
+      // Contacto de emergencia con letras (10 caracteres, no dígitos)
+      const emergencyContactInput = screen.getByLabelText(/Contacto de Emergencia/i);
+      await user.type(emergencyContactInput, 'aaaaaaaaaa');
+
+      // En el último paso el botón de avance se llama "Enviar"
+      const submitButton = screen.getByRole('button', { name: /Enviar/i });
+
+      await waitFor(() => {
+        expect(screen.getByText(/Contacto de emergencia debe contener solo dígitos/i)).toBeInTheDocument();
+        expect(submitButton).toBeDisabled();
+      });
+
+      // Al ingresar dígitos válidos, el error desaparece y el botón se habilita
+      await user.clear(emergencyContactInput);
+      await user.type(emergencyContactInput, '1234567890');
+
+      await waitFor(() => {
+        expect(
+          screen.queryByText(/Contacto de emergencia debe contener solo dígitos/i)
+        ).not.toBeInTheDocument();
+        expect(submitButton).not.toBeDisabled();
+      });
+    });
+
     it('navigates to second step when "Next" is clicked', async () => {
       const user = userEvent.setup();
       render(<AdmissionForm />);
