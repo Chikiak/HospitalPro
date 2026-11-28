@@ -86,7 +86,21 @@ jobs:
           docker compose config --quiet
 
       - name: Construir imagen del backend
-        run: docker build ./backend -f backend/Dockerfile -t hospitalpro/backend:ci
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: Dockerfile
+          push: false
+          tags: hospitalpro/backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Construir imagen del frontend
-        run: docker build ./frontend -f frontend/Dockerfile -t hospitalpro/frontend:ci
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: Dockerfile
+          push: false
+          tags: hospitalpro/frontend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
