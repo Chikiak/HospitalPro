@@ -74,13 +74,13 @@ describe('Admission route', () => {
 
   afterEach(() => {
     localStorage.clear()
+    window.history.pushState({}, '', '/')
   })
 
   it('redirects /admission to /login when there is no session', async () => {
     renderApp('/admission')
 
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
-    expect(window.location.pathname).toBe('/login')
   })
 
   it('redirects /admission to / for non-patient roles (doctor)', async () => {
@@ -88,7 +88,6 @@ describe('Admission route', () => {
     renderApp('/admission')
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
-    expect(window.location.pathname).toBe('/')
   })
 
   it('redirects /admission to / for non-patient roles (admin)', async () => {
@@ -96,17 +95,25 @@ describe('Admission route', () => {
     renderApp('/admission')
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
-    expect(window.location.pathname).toBe('/')
+  })
+
+  it('redirects /admission to / for non-patient roles (staff)', async () => {
+    setSession('staff')
+    renderApp('/admission')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
   })
 
   it('renders the admission form at /admission for an authenticated patient', async () => {
     setSession('patient')
     renderApp('/admission')
 
-    await waitFor(() => expect(screen.getByText('Triaje Digital')).toBeInTheDocument())
-    expect(screen.getByText('Identificación del Paciente')).toBeInTheDocument()
-    expect(screen.getByLabelText(/DNI/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/Teléfono de Contacto/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText('Triaje Digital')).toBeInTheDocument()
+      expect(screen.getByText('Identificación del Paciente')).toBeInTheDocument()
+      expect(screen.getByLabelText(/DNI/i)).toBeInTheDocument()
+      expect(screen.getByLabelText(/Teléfono de Contacto/i)).toBeInTheDocument()
+    })
   })
 
   it('navigates to the admission form from the patient dashboard sidebar', async () => {
