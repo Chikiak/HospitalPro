@@ -2,10 +2,10 @@ import api from '../lib/api'
 
 /**
  * Payload de admisión tal como lo emite el formulario (camelCase, zod-validado).
- * Es independiente del PR #74: este servicio solo se encarga de mapear y enviar
- * al endpoint de historial médico; no redefine las claves que #74 ya envía
- * (chronic_diseases, medication_allergies, other_information, allergies), las
- * reutiliza tal cual para no colisionar con ese contrato.
+ * Este servicio solo se encarga de mapear y enviar los datos al endpoint de
+ * historial médico (`PATCH /patients/{id}/medical-history`). Las claves enviadas
+ * pertenecen al contrato de `MedicalHistoryWrite` del backend, no al PR #74
+ * (que fue la validación de dígitos en `AdmissionForm`).
  */
 export interface AdmissionVitals {
   temperature: number
@@ -27,7 +27,7 @@ export interface AdmissionIdentification {
 export interface AdmissionMedicalHistory {
   chronicDiseases: string[]
   allergies: string[]
-  currentMedications: string
+  currentMedications?: string
   symptoms: string
   emergencyContact: string
 }
@@ -60,36 +60,83 @@ export class AdmissionServiceError extends Error {
 }
 
 /**
+ * Extrae el `detail` de una respuesta de error 422 de FastAPI/Pydantic sin
+ * exponer nunca el cuerpo de la petición (`input`).
+ *
+ * - Si `data.detail` es string, lo devuelve tal cual.
+ * - Si `data.detail` es un array (formato estándar de validación Pydantic:
+ *   `[{ loc, msg, type, input }]`), extrae solo `loc` y `msg` de cada entrada y
+ *   las une en un string legible (p. ej. `body.medical_history.phone: ...`).
+ *   Nunca incluye `input` para evitar filtrar `phone` o `emergency_contact`.
+ * - Si no coincide con ninguna forma conocida, devuelve `undefined`.
+ */
+export const extractErrorDetail = (data: unknown): string | undefined => {
+  if (!data || typeof data !== 'object') {
+    return undefined
+  }
+  const detail = (data as { detail?: unknown }).detail
+
+  if (typeof detail === 'string') {
+    return detail
+  }
+
+  if (Array.isArray(detail)) {
+    return detail
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object') {
+          return undefined
+        }
+        const loc = (entry as { loc?: unknown }).loc
+        const msg = (entry as { msg?: unknown }).msg
+        const locString = Array.isArray(loc) ? loc.join('.') : String(loc ?? '')
+        const msgString = typeof msg === 'string' ? msg : String(msg ?? '')
+        return locString ? `${locString}: ${msgString}` : msgString
+      })
+      .filter((s): s is string => Boolean(s))
+      .join('; ')
+  }
+
+  return undefined
+}
+
+/**
  * Convierte el payload de admisión (camelCase) al cuerpo que espera el backend
  * en `PATCH /patients/{patient_id}/medical-history`:
- *  - `medical_history` dict en snake_case con las claves whitelisteadas
- *    (`phone`, `date_of_birth`, `emergency_contact`, `vitals`, `symptoms`,
+ *  - `medical_history` dict en snake_case con las claves whitelisteadas por
+ *    `MedicalHistoryWrite` del backend:
+ *    (`phone`, `date_of_birth`, `emergency_contact`, `vitals`,
  *    `current_medications`, `chronic_diseases`, `allergies`).
- *  - `allergies` a nivel superior, tal como ya lo envía el flujo #74.
+ *    `current_medications` se omite cuando es `undefined` (el backend lo acepta
+ *    opcional). `symptoms` no es una clave whitelisteada, por eso no se envía.
+ *  - `allergies` a nivel superior como string (aceptado por `TriageDataUpdate`).
  *
  * Los campos sensibles (`phone`, `emergency_contact`) viajan solo en el cuerpo
  * de la petición HTTPS; este servicio nunca los escribe en logs.
  */
 const mapToBackendBody = (payload: AdmissionPayload) => {
   const { identification, vitals, medicalHistory } = payload
-  return {
-    medical_history: {
-      phone: identification.phone,
-      date_of_birth: identification.dateOfBirth,
-      emergency_contact: medicalHistory.emergencyContact,
-      symptoms: medicalHistory.symptoms,
-      current_medications: medicalHistory.currentMedications,
-      chronic_diseases: medicalHistory.chronicDiseases,
-      allergies: medicalHistory.allergies,
-      vitals: {
-        temperature: vitals.temperature,
-        heart_rate: vitals.heartRate,
-        blood_pressure_systolic: vitals.bloodPressureSystolic,
-        blood_pressure_diastolic: vitals.bloodPressureDiastolic,
-        oxygen_saturation: vitals.oxygenSaturation,
-        weight: vitals.weight,
-      },
+  const medicalHistoryBody: Record<string, unknown> = {
+    phone: identification.phone,
+    date_of_birth: identification.dateOfBirth,
+    emergency_contact: medicalHistory.emergencyContact,
+    current_medications: medicalHistory.currentMedications,
+    chronic_diseases: medicalHistory.chronicDiseases,
+    allergies: medicalHistory.allergies,
+    vitals: {
+      temperature: vitals.temperature,
+      heart_rate: vitals.heartRate,
+      blood_pressure_systolic: vitals.bloodPressureSystolic,
+      blood_pressure_diastolic: vitals.bloodPressureDiastolic,
+      oxygen_saturation: vitals.oxygenSaturation,
+      weight: vitals.weight,
     },
+  }
+  // current_medications es opcional en el backend: omitirlo si es undefined.
+  if (medicalHistory.currentMedications === undefined) {
+    delete medicalHistoryBody.current_medications
+  }
+  return {
+    medical_history: medicalHistoryBody,
     allergies: medicalHistory.allergies.join(', '),
   }
 }
@@ -117,8 +164,8 @@ export const submitAdmission = async (
     }
   } catch (error) {
     const status = (error as { response?: { status?: number } })?.response?.status
-    const detail =
-      (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    const data = (error as { response?: { data?: unknown } })?.response?.data
+    const detail = extractErrorDetail(data)
 
     // 401 ya es gestionado por el interceptor de api (limpia sesión y redirige),
     // pero lo tipamos igual para que el llamante pueda mostrar UI coherente.
