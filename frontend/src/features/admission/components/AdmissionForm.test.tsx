@@ -407,6 +407,56 @@ describe('AdmissionForm', () => {
       await waitFor(() => expect(screen.getByText(/admisión enviada correctamente/i)).toBeInTheDocument())
     })
 
+    it('no permite doble submit síncrono en el mismo tick (dos eventos submit sin re-render intermedio)', async () => {
+      mockSubmitAdmission.mockResolvedValue({ ok: true, patient_id: 7 })
+      setAuthenticatedUser(7)
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      // Navegar al último paso con datos válidos (sin disparar el envío todavía)
+      await waitFor(() => expect(screen.getByRole('button', { name: /Siguiente/i })).not.toBeDisabled(), { timeout: 3000 })
+      await user.click(screen.getByRole('button', { name: /Siguiente/i }))
+      await waitFor(() => expect(screen.getByText('Signos Vitales')).toBeInTheDocument())
+      await user.clear(screen.getByLabelText(/Temperatura/i))
+      await user.type(screen.getByLabelText(/Temperatura/i), '36.5')
+      await waitFor(() => expect(screen.getByRole('button', { name: /Siguiente/i })).not.toBeDisabled())
+      await user.click(screen.getByRole('button', { name: /Siguiente/i }))
+      await waitFor(() => expect(screen.getByText('Historia Médica')).toBeInTheDocument())
+      await user.clear(screen.getByLabelText(/Síntomas Actuales/i))
+      await user.type(screen.getByLabelText(/Síntomas Actuales/i), fullDraft.medicalHistory.symptoms)
+      await waitFor(() => expect(screen.getByRole('button', { name: /Enviar/i })).not.toBeDisabled())
+
+      // Dos eventos submit en el mismo tick, sin await ni re-render intermedio entre ellos
+      const form = document.querySelector('form')
+      expect(form).not.toBeNull()
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+
+      await waitFor(() => expect(mockSubmitAdmission).toHaveBeenCalledTimes(1))
+    })
+
+    it('no envía ni llama al servicio cuando user en localStorage es JSON malformado', async () => {
+      localStorage.setItem('user', '{ "id": 7, "role": "patient" broken')
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() => expect(screen.getByText(/error al leer la información del usuario/i)).toBeInTheDocument())
+      expect(mockSubmitAdmission).not.toHaveBeenCalled()
+    })
+
+    it('no envía ni llama al servicio cuando el id del usuario es inválido (no entero o <= 0)', async () => {
+      localStorage.setItem('user', JSON.stringify({ id: 'abc', role: 'patient' }))
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() => expect(screen.getByText(/no se encontró el id del usuario/i)).toBeInTheDocument())
+      expect(mockSubmitAdmission).not.toHaveBeenCalled()
+    })
+
     it('reporta error cuando no hay usuario autenticado en localStorage', async () => {
       // Sin 'user' en localStorage
       await prefillDraftAndRender()
