@@ -20,7 +20,7 @@ import {
 import { Wizard, WizardProgressBar, WizardNavigation, useWizard } from './Wizard/WizardContext';
 import WizardStep from './Wizard/WizardStep';
 import { HeartPulse } from 'lucide-react';
-import { submitAdmission, type AdmissionPayload } from '../../../services/admissionService';
+import { submitAdmission } from '../../../services/admissionService';
 
 const STORAGE_KEY = 'admission_form_draft';
 
@@ -462,12 +462,16 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle')
   const [submitMessage, setSubmitMessage] = useState('')
+  // Ref síncrona para prevenir el doble submit dentro del mismo tick (antes
+  // de que React procese el re-render de useState/isSubmitting).
+  const isSubmittingRef = useRef(false)
 
   const onSubmit: SubmitHandler<AdmissionData> = async (data) => {
-    if (isSubmitting) {
-      // Previene el doble submit mientras un envío ya está en curso
+    if (isSubmittingRef.current) {
+      // Previene el doble submit síncrono en el mismo tick
       return
     }
+    isSubmittingRef.current = true
 
     setIsSubmitting(true)
     setSubmitStatus('idle')
@@ -493,16 +497,18 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
       }
 
       const userId = user?.id
-      if (!userId) {
+      if (typeof userId !== 'number' || !Number.isInteger(userId) || userId <= 0) {
         setSubmitStatus('error')
         setSubmitMessage('No se encontró el ID del usuario. Inicie sesión nuevamente.')
         return
       }
 
       // Envío real al servicio de admisión: PATCH /patients/{patientId}/medical-history
-      // `currentMedications` es opcional en el esquema del form, pero en tiempo de ejecución
-      // siempre llega como string (defaultValues lo inicializa en '').
-      await submitAdmission(userId, data as AdmissionPayload)
+      // `currentMedications` es opcional en el esquema del form (AdmissionMedicalHistory
+      // lo declara como `currentMedications?: string`) y admissionService lo acepta como
+      // `string | undefined`, por lo que `data` (AdmissionData) es compatible con
+      // AdmissionPayload sin necesidad de cast.
+      await submitAdmission(userId, data)
 
       setSubmitStatus('success')
       // El borrador de localStorage solo se borra tras un éxito 200
@@ -513,6 +519,7 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
       setSubmitMessage(err.message ?? 'No se pudo enviar la admisión. Intente nuevamente.')
     } finally {
       setIsSubmitting(false)
+      isSubmittingRef.current = false
     }
   }
 

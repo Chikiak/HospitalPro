@@ -117,6 +117,96 @@ describe('AdmissionForm', () => {
       }, { timeout: 2000 });
     });
 
+    it('rechaza un teléfono con letras aunque tenga 10 caracteres', async () => {
+      const user = userEvent.setup();
+      render(<AdmissionForm />);
+
+      const nextButton = screen.getByRole('button', { name: /Siguiente/i });
+      const phoneInput = screen.getByLabelText(/Teléfono de Contacto/i);
+
+      // Datos válidos excepto el teléfono, que tiene 10 caracteres pero son letras
+      await user.type(screen.getByLabelText(/DNI/i), '12345678901');
+      await user.type(screen.getByLabelText(/Nombre/i), 'Juan');
+      await user.type(screen.getByLabelText(/Apellido/i), 'Pérez');
+      await user.type(screen.getByLabelText(/Fecha de Nacimiento/i), '1990-01-01');
+      await user.type(phoneInput, 'aaaaaaaaaa');
+
+      // El campo no es numérico: el error aparece y el botón de avance permanece deshabilitado
+      await waitFor(() => {
+        expect(screen.getByText(/Teléfono debe contener solo dígitos/i)).toBeInTheDocument();
+        expect(nextButton).toBeDisabled();
+      });
+
+      // Al reemplazar por dígitos válidos, el error desaparece y el botón se habilita
+      // (phone era lo único bloqueando el avance del paso)
+      await user.clear(phoneInput);
+      await user.type(phoneInput, '1234567890');
+
+      await waitFor(() => {
+        expect(screen.queryByText(/Teléfono debe contener solo dígitos/i)).not.toBeInTheDocument();
+        expect(nextButton).not.toBeDisabled();
+      });
+    });
+
+    it('rechaza un contacto de emergencia con letras aunque tenga 10 caracteres', async () => {
+      const user = userEvent.setup();
+      render(<AdmissionForm />);
+
+      // --- Paso 1: Identificación (válido) ---
+      await user.type(screen.getByLabelText(/DNI/i), '12345678901');
+      await user.type(screen.getByLabelText(/Nombre/i), 'Juan');
+      await user.type(screen.getByLabelText(/Apellido/i), 'Pérez');
+      await user.type(screen.getByLabelText(/Fecha de Nacimiento/i), '1990-01-01');
+      await user.type(screen.getByLabelText(/Teléfono de Contacto/i), '1234567890');
+
+      const nextButtonStep1 = screen.getByRole('button', { name: /Siguiente/i });
+      await waitFor(() => expect(nextButtonStep1).not.toBeDisabled());
+      await user.click(nextButtonStep1);
+
+      // --- Paso 2: Signos Vitales (valores por defecto ya válidos; se dispara el watch
+      // con un cambio para que el botón de avance se habilite) ---
+      await waitFor(() => {
+        expect(screen.getByText('Signos Vitales')).toBeInTheDocument();
+      });
+      const tempInput = screen.getByLabelText(/Temperatura/i);
+      await user.clear(tempInput);
+      await user.type(tempInput, '36.5');
+      const nextButtonStep2 = screen.getByRole('button', { name: /Siguiente/i });
+      await waitFor(() => expect(nextButtonStep2).not.toBeDisabled());
+      await user.click(nextButtonStep2);
+
+      // --- Paso 3: Historia Médica ---
+      await waitFor(() => {
+        expect(screen.getByText('Historia Médica')).toBeInTheDocument();
+      });
+
+      // Síntomas válidos (mínimo 10 caracteres)
+      await user.type(screen.getByLabelText(/Síntomas Actuales/i), 'Dolor de cabeza persistente');
+
+      // Contacto de emergencia con letras (10 caracteres, no dígitos)
+      const emergencyContactInput = screen.getByLabelText(/Contacto de Emergencia/i);
+      await user.type(emergencyContactInput, 'aaaaaaaaaa');
+
+      // En el último paso el botón de avance se llama "Enviar"
+      const submitButton = screen.getByRole('button', { name: /Enviar/i });
+
+      await waitFor(() => {
+        expect(screen.getByText(/Contacto de emergencia debe contener solo dígitos/i)).toBeInTheDocument();
+        expect(submitButton).toBeDisabled();
+      });
+
+      // Al ingresar dígitos válidos, el error desaparece y el botón se habilita
+      await user.clear(emergencyContactInput);
+      await user.type(emergencyContactInput, '1234567890');
+
+      await waitFor(() => {
+        expect(
+          screen.queryByText(/Contacto de emergencia debe contener solo dígitos/i)
+        ).not.toBeInTheDocument();
+        expect(submitButton).not.toBeDisabled();
+      });
+    });
+
     it('navigates to second step when "Next" is clicked', async () => {
       const user = userEvent.setup();
       render(<AdmissionForm />);
@@ -315,6 +405,56 @@ describe('AdmissionForm', () => {
 
       resolveAdmission!({ ok: true, patient_id: 7 })
       await waitFor(() => expect(screen.getByText(/admisión enviada correctamente/i)).toBeInTheDocument())
+    })
+
+    it('no permite doble submit síncrono en el mismo tick (dos eventos submit sin re-render intermedio)', async () => {
+      mockSubmitAdmission.mockResolvedValue({ ok: true, patient_id: 7 })
+      setAuthenticatedUser(7)
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      // Navegar al último paso con datos válidos (sin disparar el envío todavía)
+      await waitFor(() => expect(screen.getByRole('button', { name: /Siguiente/i })).not.toBeDisabled(), { timeout: 3000 })
+      await user.click(screen.getByRole('button', { name: /Siguiente/i }))
+      await waitFor(() => expect(screen.getByText('Signos Vitales')).toBeInTheDocument())
+      await user.clear(screen.getByLabelText(/Temperatura/i))
+      await user.type(screen.getByLabelText(/Temperatura/i), '36.5')
+      await waitFor(() => expect(screen.getByRole('button', { name: /Siguiente/i })).not.toBeDisabled())
+      await user.click(screen.getByRole('button', { name: /Siguiente/i }))
+      await waitFor(() => expect(screen.getByText('Historia Médica')).toBeInTheDocument())
+      await user.clear(screen.getByLabelText(/Síntomas Actuales/i))
+      await user.type(screen.getByLabelText(/Síntomas Actuales/i), fullDraft.medicalHistory.symptoms)
+      await waitFor(() => expect(screen.getByRole('button', { name: /Enviar/i })).not.toBeDisabled())
+
+      // Dos eventos submit en el mismo tick, sin await ni re-render intermedio entre ellos
+      const form = document.querySelector('form')
+      expect(form).not.toBeNull()
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+
+      await waitFor(() => expect(mockSubmitAdmission).toHaveBeenCalledTimes(1))
+    })
+
+    it('no envía ni llama al servicio cuando user en localStorage es JSON malformado', async () => {
+      localStorage.setItem('user', '{ "id": 7, "role": "patient" broken')
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() => expect(screen.getByText(/error al leer la información del usuario/i)).toBeInTheDocument())
+      expect(mockSubmitAdmission).not.toHaveBeenCalled()
+    })
+
+    it('no envía ni llama al servicio cuando el id del usuario es inválido (no entero o <= 0)', async () => {
+      localStorage.setItem('user', JSON.stringify({ id: 'abc', role: 'patient' }))
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() => expect(screen.getByText(/no se encontró el id del usuario/i)).toBeInTheDocument())
+      expect(mockSubmitAdmission).not.toHaveBeenCalled()
     })
 
     it('reporta error cuando no hay usuario autenticado en localStorage', async () => {
