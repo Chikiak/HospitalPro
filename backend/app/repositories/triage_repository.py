@@ -32,7 +32,9 @@ class TriageRepository:
             allergies=allergies,
         )
         self.session.add(triage_data)
-        await self.session.commit()
+        # Flush sin commit: el llamante (capa de endpoint) posee la transacción
+        # y hace commit solo cuando todas las escrituras vinculadas terminaron.
+        await self.session.flush()
         await self.session.refresh(triage_data)
         return triage_data
     
@@ -48,7 +50,9 @@ class TriageRepository:
         if allergies is not None:
             triage_data.allergies = allergies
         
-        await self.session.commit()
+        # Flush sin commit: el llamante (capa de endpoint) posee la transacción
+        # y hace commit solo cuando todas las escrituras vinculadas terminaron.
+        await self.session.flush()
         await self.session.refresh(triage_data)
         return triage_data
     

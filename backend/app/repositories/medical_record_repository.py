@@ -34,7 +34,9 @@ class MedicalRecordRepository:
             entries=[]
         )
         self.session.add(medical_record)
-        await self.session.commit()
+        # Flush sin commit: el endpoint de triaje posee la transacción única
+        # y hace commit solo tras escribir triaje e historia juntos.
+        await self.session.flush()
         await self.session.refresh(medical_record)
         return medical_record
     

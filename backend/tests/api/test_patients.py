@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -5,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import create_access_token
 from app.models.user import User, UserRole
 from app.repositories.allowed_person_repository import AllowedPersonRepository
+from app.repositories.medical_record_repository import MedicalRecordRepository
+from app.repositories.triage_repository import TriageRepository
 
 
 @pytest.mark.asyncio
@@ -355,3 +359,117 @@ async def test_update_allergies_with_empty_medical_history_preserves_existing(
     assert data["medical_history"] is not None
     assert data["medical_history"]["chronic_diseases"] == "Diabetes"
     assert data["medical_history"]["current_medications"] == "Metformin"
+
+
+async def _create_patient_for_triage(client: AsyncClient, test_db: AsyncSession, dni: str) -> int:
+    """Crea un paciente y devuelve su id; el staff ya debe existir en test_db."""
+    allowed_repo = AllowedPersonRepository(test_db)
+    await allowed_repo.bulk_create([{"dni": dni}])
+    response = await client.post(
+        "/auth/users/register",
+        json={
+            "dni": dni,
+            "password": "testpassword123",
+            "full_name": "Test Patient",
+            "role": "patient",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_update_medical_history_creates_triage_and_record_atomically(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Camino feliz: triaje e historia clínica se persisten en una sola transacción."""
+    test_db.add(
+        User(
+            dni="81111111100",
+            hashed_password="hashed",
+            full_name="Staff User",
+            role=UserRole.STAFF,
+            is_active=True,
+        )
+    )
+    await test_db.commit()
+
+    patient_id = await _create_patient_for_triage(client, test_db, "81111111101")
+
+    staff_token = create_access_token({"sub": "81111111100", "role": "staff"})
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
+
+    medical_history = {
+        "chronic_diseases": "Diabetes",
+        "current_medications": "Metformin",
+    }
+
+    response = await client.patch(
+        f"/patients/{patient_id}/medical-history",
+        json={"medical_history": medical_history, "allergies": "Penicillin"},
+        headers=staff_headers,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["medical_history"] == medical_history
+    assert body["allergies"] == "Penicillin"
+
+    # Ambas escrituras persisten en la misma unidad transaccional
+    triage_repo = TriageRepository(test_db)
+    triage_data = await triage_repo.get_by_patient_id(patient_id)
+    assert triage_data is not None
+    assert triage_data.medical_history == medical_history
+    assert triage_data.allergies == "Penicillin"
+
+    medical_record_repo = MedicalRecordRepository(test_db)
+    medical_record = await medical_record_repo.get_by_patient_id(patient_id)
+    assert medical_record is not None
+    assert medical_record.registration_survey == medical_history
+
+
+@pytest.mark.asyncio
+async def test_update_medical_history_falla_entre_triage_e_historia_hace_rollback(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Si falla la creación de la historia clínica, se revierte también el triaje y el cliente recibe error."""
+    test_db.add(
+        User(
+            dni="81111111200",
+            hashed_password="hashed",
+            full_name="Staff User",
+            role=UserRole.STAFF,
+            is_active=True,
+        )
+    )
+    await test_db.commit()
+
+    patient_id = await _create_patient_for_triage(client, test_db, "81111111201")
+
+    staff_token = create_access_token({"sub": "81111111200", "role": "staff"})
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
+
+    # Inyecta un fallo entre la escritura de triaje y la creación de historia
+    with patch.object(
+        MedicalRecordRepository,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=Exception("fallo forzado: historia clínica"),
+    ):
+        response = await client.patch(
+            f"/patients/{patient_id}/medical-history",
+            json={
+                "medical_history": {"chronic_diseases": "Diabetes"},
+                "allergies": "Penicillin",
+            },
+            headers=staff_headers,
+        )
+
+    # El cliente recibe una respuesta de error, no éxito engañoso
+    assert response.status_code == 500, response.text
+
+    # Rollback de ambas escrituras: no triaje huérfano, no historia
+    triage_repo = TriageRepository(test_db)
+    assert await triage_repo.get_by_patient_id(patient_id) is None
+
+    medical_record_repo = MedicalRecordRepository(test_db)
+    assert await medical_record_repo.get_by_patient_id(patient_id) is None
