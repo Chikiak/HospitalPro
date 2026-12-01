@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
@@ -39,7 +40,6 @@ async def update_medical_history(
     Requires authentication. Patients can only update their own medical history.
     Medical professionals (doctor, admin, staff) can update any patient's history.
     """
-    import logging
     logger = logging.getLogger(__name__)
 
     try:
@@ -104,24 +104,27 @@ async def update_medical_history(
         medical_record_repo = MedicalRecordRepository(db)
         medical_record = await medical_record_repo.get_by_patient_id(patient_id)
         if not medical_record and medical_history:
-            try:
-                await medical_record_repo.create(
-                    patient_id=patient_id,
-                    registration_survey=medical_history
-                )
-            except Exception:
-                # If medical record creation fails (e.g. concurrent request or data error),
-                # we MUST rollback to prevent PendingRollbackError in the rest of the request.
-                # The failure is logged server-side (diagnostic only) and does not surface to
-                # the client; triage data was already saved by its own repo commit.
-                await db.rollback()
-                logger.error("Failed to create medical record for patient %s", patient_id)
-                # We continue since triage data was already saved successfully by its own repo commit
-        
-        return TriageDataResponse.model_validate(triage_data)
+            await medical_record_repo.create(
+                patient_id=patient_id,
+                registration_survey=medical_history
+            )
+
+        # Una sola unidad transaccional: triaje e historia clínica se
+        # persisten juntos; el commit ocurre solo tras crear ambas.
+        await db.commit()
         
     except HTTPException:
+        await db.rollback()
         raise
+    except Exception as exc:  # noqa: BLE001
+        await db.rollback()
+        # F2-06: nunca registrar str(exc) ni su mensaje (pueden contener
+        # credenciales, DSN o SQL). Diagnóstico server-side sanitizado: solo
+        # el tipo de excepción, nunca el mensaje ni el rastro de pila crudo.
+        logger.error("Failed to create medical record for patient %s: %s", patient_id, type(exc).__name__)
+        raise
+
+    return TriageDataResponse.model_validate(triage_data)
 
 
 @router.get("/{patient_id}/medical-history", response_model=TriageDataResponse)
