@@ -89,4 +89,54 @@ describe('NewAppointment', () => {
       expect(screen.getByRole('button', { name: /cardiología/i })).toBeInTheDocument()
     )
   })
+
+  it('reserva usando el category_id real del turno elegido (misma categoría, dos días)', async () => {
+    const user = userEvent.setup()
+    const alertSpy = vi.spyOn(window, 'alert')
+
+    // Limpiar los mocks del beforeEach y definir los de este escenario:
+    // misma categoría (Cardiología) en dos días, con category_id real distinto por slot.
+    mock.reset()
+    mock.onGet('/appointments/categories').reply(200, [
+      { id: 1, name: 'Cardiología', category_type: 'specialty' },
+    ])
+    mock.onGet('/appointments/slots').reply(200, [
+      { slot_datetime: '2026-11-21T10:30:00', category_name: 'Cardiología', category_id: 1 },
+      { slot_datetime: '2026-11-22T10:30:00', category_name: 'Cardiología', category_id: 2 },
+    ])
+    mock.onPost('/appointments/book').reply(200, { success: true })
+
+    render(<NewAppointment />, { wrapper: createWrapper() })
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /cardiología/i })).toBeInTheDocument()
+    )
+    await user.click(screen.getByRole('button', { name: /cardiología/i }))
+
+    await waitFor(() => expect(screen.getByText(/turnos disponibles/i)).toBeInTheDocument())
+
+    // Dos turnos a las 10:30, uno por día. Elegir el del segundo día (category_id 2),
+    // no el primero deducido (category_id 1).
+    const turnButtons = await waitFor(() =>
+      screen.getAllByRole('button', { name: /10:30/ })
+    )
+    expect(turnButtons.length).toBe(2)
+    await user.click(turnButtons[1])
+
+    await waitFor(() => expect(screen.getByText(/verifica los datos/i)).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: /confirmar y finalizar/i }))
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith('¡Turno reservado exitosamente!')
+    )
+
+    const lastPost = mock.history.post.find((r) => r.url === '/appointments/book')
+    expect(lastPost).toBeDefined()
+    const payload =
+      typeof lastPost?.data === 'string' ? JSON.parse(lastPost.data) : lastPost?.data
+    // El payload debe llevar exactamente el id real del turno elegido, no el del catálogo.
+    expect(payload.category_id).toBe(2)
+    expect(payload.category_id).not.toBe(1)
+    expect(payload.appointment_date).toBe('2026-11-22T10:30:00')
+  })
 })

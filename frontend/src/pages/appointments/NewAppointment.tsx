@@ -98,7 +98,7 @@ export default function NewAppointment() {
     if (!selectedTurn || !selectedCategory) return
     try {
       await api.post('/appointments/book', {
-        category_id: selectedCategory.id, // Link to the specific schedule
+        category_id: selectedTurn.category_id, // ID real del slot elegido, no el del catálogo
         appointment_date: selectedTurn.slot_datetime,
         category_name: selectedCategory.name,
         notes: `Reserva de ${activeType === 'specialty' ? 'Especialidad' : 'Laboratorio'}`
