@@ -144,8 +144,6 @@ export default function RegisterStep2() {
         return
       }
 
-      console.log('Saving medical history for user:', userId, medicalHistoryData);
-
       // Send PATCH request to update medical history
       await api.patch(`/patients/${userId}/medical-history`, {
         medical_history: medicalHistoryData,
@@ -159,7 +157,6 @@ export default function RegisterStep2() {
         navigate('/')
       }, 1500)
     } catch (err) {
-      console.error('Medical history update error details:', err)
       const error = err as { response?: { data?: { detail?: string }; status?: number } }
       const detail = error.response?.data?.detail
       const status = error.response?.status

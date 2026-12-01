@@ -29,7 +29,6 @@ export default function Login() {
       } else {
         setError('Error al iniciar sesión. Por favor, intente nuevamente.')
       }
-      console.error('Patient login error:', err)
     }
   }
 
@@ -49,7 +48,6 @@ export default function Login() {
       } else {
         setError('Error al iniciar sesión. Por favor, intente nuevamente.')
       }
-      console.error('Staff login error:', err)
     }
   }
 
