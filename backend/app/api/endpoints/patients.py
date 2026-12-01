@@ -118,7 +118,10 @@ async def update_medical_history(
         raise
     except Exception as exc:  # noqa: BLE001
         await db.rollback()
-        logger.error("Failed to create medical record for patient %s: %s", patient_id, exc)
+        # F2-06: nunca registrar str(exc) ni su mensaje (pueden contener
+        # credenciales, DSN o SQL). Diagnóstico server-side sanitizado: solo
+        # el tipo de excepción, nunca el mensaje ni el rastro de pila crudo.
+        logger.error("Failed to create medical record for patient %s: %s", patient_id, type(exc).__name__)
         raise
 
     return TriageDataResponse.model_validate(triage_data)
