@@ -208,8 +208,8 @@ describe('HP-09: no expone credenciales ni el error de Axios completo en consola
     })
 
     await flush()
-    const errored = errorSpy.mock.calls.flat().join(' ')
-    expect(errored).not.toMatch(/contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
   })
 
   it('login de personal fallido no loguea credenciales ni error Axios completo', async () => {
@@ -227,7 +227,7 @@ describe('HP-09: no expone credenciales ni el error de Axios completo en consola
     })
 
     await flush()
-    const errored = errorSpy.mock.calls.flat().join(' ')
-    expect(errored).not.toMatch(/contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
   })
 })
