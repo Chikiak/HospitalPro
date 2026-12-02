@@ -1,22 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import MockAdapter from 'axios-mock-adapter'
+import api from '../../lib/api'
 import AppointmentSearch from './AppointmentSearch'
-
-// Mock axios
-vi.mock('axios', () => ({
-  default: {
-    get: vi.fn(() => Promise.reject(new Error('API not available'))),
-    create: vi.fn(() => ({
-      get: vi.fn(() => Promise.reject(new Error('API not available'))),
-      interceptors: {
-        request: { use: vi.fn(), eject: vi.fn() },
-        response: { use: vi.fn(), eject: vi.fn() },
-      },
-    })),
-  },
-}))
 
 const createWrapper = () => {
   const queryClient = new QueryClient({
@@ -31,15 +19,34 @@ const createWrapper = () => {
   )
 }
 
-// waitFor con timeout extendido para evitar fallos espúreos por timing
-// bajo carga de CPU al ejecutar el suite completo en paralelo.
+let mock: MockAdapter
+
+const CATEGORIES = [
+  { id: 1, name: 'Cardiología', category_type: 'specialty' },
+  { id: 2, name: 'Traumatología', category_type: 'specialty' },
+  { id: 3, name: 'Análisis Clínicos', category_type: 'laboratory' },
+]
+
+const SLOTS = [
+  { slot_datetime: '2026-12-05T10:00:00', category_name: 'Cardiología', category_id: 1 },
+  { slot_datetime: '2026-12-06T14:30:00', category_name: 'Cardiología', category_id: 1 },
+]
+
+beforeEach(() => {
+  mock = new MockAdapter(api)
+  mock.onGet('/appointments/categories').reply(200, CATEGORIES)
+  mock.onGet('/appointments/slots').reply(200, SLOTS)
+})
+
+afterEach(() => {
+  mock.restore()
+  localStorage.clear()
+  vi.restoreAllMocks()
+})
+
 const longWaitFor = (cb: Parameters<typeof waitFor>[0]) => waitFor(cb, { timeout: 5000 })
 
 describe('AppointmentSearch', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
   it('renders the search component', () => {
     render(<AppointmentSearch />, { wrapper: createWrapper() })
 
@@ -90,9 +97,7 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
     await longWaitFor(() => {
       expect(screen.getByRole('heading', { name: /turnos disponibles/i })).toBeInTheDocument()
@@ -111,11 +116,8 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
-    // Should show loading state (appears asynchronously after click)
     await longWaitFor(() => {
       expect(screen.getByText(/buscando disponibilidad/i)).toBeInTheDocument()
     })
@@ -133,9 +135,7 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
     await longWaitFor(() => {
       const slots = screen.getAllByText(/turno disponible/i)
@@ -167,14 +167,10 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
     await longWaitFor(() => {
-      // Suggestion dropdown should be hidden
       const allCardiologyElements = screen.getAllByText('Cardiología')
-      // One in the search input value, one in the "Turnos Disponibles" section
       expect(allCardiologyElements.length).toBe(1)
     })
   })
@@ -191,9 +187,7 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
     await longWaitFor(() => {
       const slots = screen.getAllByText(/turno disponible/i)
@@ -213,19 +207,66 @@ describe('AppointmentSearch', () => {
     })
 
     const suggestion = screen.getByRole('button', { name: /Cardiología/i })
-    act(() => {
-      fireEvent.click(suggestion)
-    })
+    fireEvent.click(suggestion)
 
     await longWaitFor(() => {
       expect(screen.getByRole('heading', { name: /turnos disponibles/i })).toBeInTheDocument()
     })
 
-    // Clear the search
     await user.clear(searchInput)
 
     await longWaitFor(() => {
       expect(screen.queryByRole('heading', { name: /turnos disponibles/i })).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('HP-10: sin datos mock en producción', () => {
+  beforeEach(() => {
+    mock = new MockAdapter(api)
+  })
+
+  afterEach(() => {
+    mock.restore()
+  })
+
+  it('muestra error visible cuando falla la API de categorías, sin datos mock', async () => {
+    const errorSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mock.onGet('/appointments/categories').reply(500, { detail: 'Error del servidor' })
+
+    render(<AppointmentSearch />, { wrapper: createWrapper() })
+
+    await longWaitFor(() => {
+      expect(screen.getByText(/no se pudieron cargar las especialidades/i)).toBeInTheDocument()
+    })
+    // No debe mostrarse ningún dato mock (Cardiología, Traumatología, etc.)
+    expect(screen.queryByText('Cardiología')).not.toBeInTheDocument()
+    expect(screen.queryByText('Traumatología')).not.toBeInTheDocument()
+    expect(screen.queryByText('Análisis Clínicos')).not.toBeInTheDocument()
+    errorSpy.mockRestore()
+  })
+
+  it('muestra error visible cuando falla la API de slots, sin datos mock', async () => {
+    mock.onGet('/appointments/categories').reply(200, CATEGORIES)
+    mock.onGet('/appointments/slots').reply(500, { detail: 'Error del servidor' })
+
+    const user = userEvent.setup()
+    render(<AppointmentSearch />, { wrapper: createWrapper() })
+
+    const searchInput = screen.getByPlaceholderText(/buscar especialidad o laboratorio/i)
+    await user.type(searchInput, 'Cardio')
+
+    await longWaitFor(() => {
+      expect(screen.getByText('Cardiología')).toBeInTheDocument()
+    })
+
+    const suggestion = screen.getByRole('button', { name: /Cardiología/i })
+    fireEvent.click(suggestion)
+
+    await longWaitFor(() => {
+      expect(screen.getByText(/no se pudieron cargar los turnos disponibles/i)).toBeInTheDocument()
+    })
+    // No debe mostrarse ningún slot mock (enero 2026)
+    expect(screen.queryByText(/turno disponible/i)).not.toBeInTheDocument()
   })
 })
