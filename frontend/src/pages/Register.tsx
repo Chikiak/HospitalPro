@@ -31,7 +31,6 @@ export default function Register() {
             } else {
                 setError('Error al registrarse. Por favor, intente nuevamente.')
             }
-            console.error('Registration error:', err)
         }
     }
 

@@ -82,9 +82,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       localStorage.setItem('user', JSON.stringify(userProfile))
       setUser(userProfile)
-    } catch (error) {
-      console.error('Login error:', error)
-      throw error
     } finally {
       setIsLoading(false)
     }
@@ -102,9 +99,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // After successful registration, automatically log in
       await login(data.dni, data.password)
-    } catch (error) {
-      console.error('Registration error:', error)
-      throw error
     } finally {
       setIsLoading(false)
     }
@@ -127,9 +121,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('access_token', access_token)
       localStorage.setItem('user', JSON.stringify(userProfile))
       setUser(userProfile)
-    } catch (error) {
-      console.error('Staff login error:', error)
-      throw error
     } finally {
       setIsLoading(false)
     }

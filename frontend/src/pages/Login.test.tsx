@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach, afterAll } from 'vitest'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowserRouter } from 'react-router-dom'
+import api from '../lib/api'
 import Login from './Login'
 import { AuthProvider } from '../context/AuthContext'
 
@@ -14,6 +15,18 @@ vi.mock('react-router-dom', async () => {
     useNavigate: () => mockNavigate,
   }
 })
+
+// Mock the API module: AuthProvider (vía useAuth) depende de ella para login/staffLogin
+vi.mock('../lib/api', () => ({
+  default: {
+    post: vi.fn(),
+    interceptors: {
+      request: { use: vi.fn() },
+      response: { use: vi.fn() },
+    },
+  },
+  setUnauthorizedHandler: vi.fn(),
+}))
 
 const renderLogin = () => {
   return render(
@@ -146,5 +159,75 @@ describe('Login Dual Mode', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /iniciar sesión como personal/i })).toBeInTheDocument()
     })
+  })
+})
+
+describe('HP-09: no expone credenciales ni el error de Axios completo en consola al fallar el login', () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  afterEach(() => {
+    errorSpy.mockClear()
+    vi.mocked(api.post).mockReset()
+  })
+
+  afterAll(() => {
+    errorSpy.mockRestore()
+  })
+
+  const fillAndSubmit = async (user: ReturnType<typeof userEvent.setup>, staff = false) => {
+    if (staff) {
+      await waitFor(() => {
+        expect(screen.getByLabelText(/dni/i)).toBeInTheDocument()
+      })
+      await user.click(screen.getByRole('button', { name: /personal/i }))
+      await waitFor(() => {
+        expect(screen.getByLabelText(/contraseña de personal/i)).toBeInTheDocument()
+      })
+    }
+    fireEvent.change(screen.getByLabelText(/dni/i), { target: { value: '12345678901' } })
+    fireEvent.change(screen.getByLabelText(staff ? /contraseña de personal/i : /contraseña$/i), {
+      target: { value: staff ? 'contraseña-staff-de-prueba' : 'contraseña-secreta-de-prueba' },
+    })
+    await user.click(screen.getByRole('button', { name: staff ? /iniciar sesión como personal/i : /^iniciar sesión$/i }))
+  }
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('login de paciente fallido no loguea credenciales ni error Axios completo', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Credenciales incorrectas' } },
+      config: { headers: { Authorization: 'Bearer token-secreto-de-prueba' } },
+    } as never)
+
+    renderLogin()
+    const user = userEvent.setup()
+    await fillAndSubmit(user)
+
+    await waitFor(() => {
+      expect(screen.getByText(/dni o contraseña incorrectos/i)).toBeInTheDocument()
+    })
+
+    await flush()
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
+  })
+
+  it('login de personal fallido no loguea credenciales ni error Axios completo', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Credenciales de personal incorrectas' } },
+      config: { headers: { Authorization: 'Bearer token-staff-secreto-de-prueba' } },
+    } as never)
+
+    renderLogin()
+    const user = userEvent.setup()
+    await fillAndSubmit(user, true)
+
+    await waitFor(() => {
+      expect(screen.getByText(/contraseña incorrecta/i)).toBeInTheDocument()
+    })
+
+    await flush()
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|contraseña-staff-de-prueba|Bearer|token-secreto|token-staff|Authorization|credenciales/gi)
   })
 })

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { useState } from 'react'
 import MockAdapter from 'axios-mock-adapter'
@@ -129,5 +129,84 @@ describe('AuthContext - sincronización de estado ante 401', () => {
 
     // El interceptor no cambió window.location.href al estar en /login
     expect(window.location.href).toBe('')
+  })
+})
+
+describe('HP-09: no expone credenciales ni errores de Axios completos en consola', () => {
+  function TriggerLogin() {
+    const { login } = useAuth()
+    return (
+      <button type="button" onClick={() => login('12345678', 'contraseña-secreta-de-prueba').catch(() => {})}>
+        Iniciar sesión
+      </button>
+    )
+  }
+
+  function TriggerRegister() {
+    const { register } = useAuth()
+    return (
+      <button type="button" onClick={() => register({ dni: '12345678', password: 'secreto-reg-de-prueba', full_name: 'Usuario' }).catch(() => {})}>
+        Registrar
+      </button>
+    )
+  }
+
+  function TriggerStaffLogin() {
+    const { staffLogin } = useAuth()
+    return (
+      <button type="button" onClick={() => staffLogin('12345678', 'contraseña-staff-de-prueba').catch(() => {})}>
+        Iniciar sesión staff
+      </button>
+    )
+  }
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('login fallido no loguea el error Axios completo ni las credenciales', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mock.onPost('/auth/login/access-token').reply(401, { detail: 'Credenciales incorrectas' })
+
+    render(
+      <AuthProvider>
+        <TriggerLogin />
+      </AuthProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /iniciar sesión/i }))
+    await flush()
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|secreto-reg-de-prueba|contraseña-staff-de-prueba|Bearer|token|Authorization|credenciales/gi)
+    errorSpy.mockRestore()
+  })
+
+  it('registro fallido no loguea el error Axios completo ni la contraseña', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mock.onPost('/auth/users/register').reply(400, { detail: 'El usuario ya existe' })
+
+    render(
+      <AuthProvider>
+        <TriggerRegister />
+      </AuthProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /registrar/i }))
+    await flush()
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|secreto-reg-de-prueba|contraseña-staff-de-prueba|Bearer|token|Authorization|credenciales/gi)
+    errorSpy.mockRestore()
+  })
+
+  it('login de personal fallido no loguea el error Axios completo ni las credenciales', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mock.onPost('/auth/login/staff').reply(401, { detail: 'Credenciales de personal incorrectas' })
+
+    render(
+      <AuthProvider>
+        <TriggerStaffLogin />
+      </AuthProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /iniciar sesión staff/i }))
+    await flush()
+    const errored = JSON.stringify(errorSpy.mock.calls)
+    expect(errored).not.toMatch(/Login error:|Registration error:|Staff login error:|Patient login error:|contraseña-secreta-de-prueba|secreto-reg-de-prueba|contraseña-staff-de-prueba|Bearer|token|Authorization|credenciales/gi)
+    errorSpy.mockRestore()
   })
 })
