@@ -257,26 +257,52 @@ function CategoryEditor({ category, onBack, adminPasswordProvider }: { category:
             setIsSaving(true)
             const defaultMaxTurns = getDefaultMaxTurns()
 
-            const promises = Object.values(editedCategory.schedules).map(sch => {
-                if (!sch.enabled) return Promise.resolve()
-
-                return api.post('/admin/schedules', {
-                    admin_password: pass,
-                    category_type: category.type,
-                    name: category.name,
-                    day_of_week: sch.day_of_week,
-                    start_time: sch.start_time,
-                    turn_duration: sch.duration,
-                    max_turns_per_block: sch.max_turns || defaultMaxTurns,
-                    rotation_type: sch.rotation_type,
-                    rotation_weeks: sch.rotation_weeks,
-                    start_date: sch.rotation_type === 'alternated' ? sch.start_date : null,
-                    deadline_time: sch.deadline_time || null,
-                    warning_message: sch.warning_message || null
+            // Cada horario se guarda/desactiva de forma individual. Promise.all
+            // con try/catch interno permite saber exactamente qué días fallaron
+            // e informar errores parciales en lugar de silenciar o dejar cambios
+            // a medias (HP-08).
+            const outcomes = await Promise.all(
+                Object.values(editedCategory.schedules).map(async (sch) => {
+                    const day = sch.day_of_week
+                    try {
+                        if (!sch.enabled) {
+                            // Desactivar/borrar el horario existente en el backend.
+                            if (sch.id) {
+                                await api.delete(`/admin/schedules/${sch.id}`)
+                            }
+                            return { day, ok: true as const }
+                        }
+                        await api.post('/admin/schedules', {
+                            admin_password: pass,
+                            category_type: category.type,
+                            name: category.name,
+                            day_of_week: sch.day_of_week,
+                            start_time: sch.start_time,
+                            turn_duration: sch.duration,
+                            max_turns_per_block: sch.max_turns || defaultMaxTurns,
+                            rotation_type: sch.rotation_type,
+                            rotation_weeks: sch.rotation_weeks,
+                            start_date: sch.rotation_type === 'alternated' ? sch.start_date : null,
+                            deadline_time: sch.deadline_time || null,
+                            warning_message: sch.warning_message || null
+                        })
+                        return { day, ok: true as const }
+                    } catch (err) {
+                        return { day, ok: false as const, error: err }
+                    }
                 })
-            })
+            )
 
-            await Promise.all(promises)
+            const failures = outcomes.filter((o) => !o.ok)
+            if (failures.length > 0) {
+                const days = failures.map((o) => DAYS[o.day].label).join(', ')
+                setIsSaving(false)
+                alert(
+                    `No se pudieron aplicar los cambios en ${days} (${failures.length} horario(s)). Revise la conexión e intente nuevamente.`
+                )
+                return
+            }
+
             setIsSaving(false)
             onBack()
         } catch (e) {
@@ -347,6 +373,7 @@ function CategoryEditor({ category, onBack, adminPasswordProvider }: { category:
                                         className="w-5 h-5 rounded border-slate-300 text-primary focus:ring-primary"
                                         checked={schedule.enabled}
                                         onChange={(e) => updateDay(day.id, { enabled: e.target.checked })}
+                                        aria-label={day.label}
                                     />
                                     <span className="font-bold text-slate-700 min-w-[100px]">{day.label}</span>
                                 </div>

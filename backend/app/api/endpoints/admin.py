@@ -101,6 +101,58 @@ async def create_or_update_schedule(
         return CategoryScheduleResponse.model_validate(new_schedule)
 
 
+@router.delete("/schedules/{schedule_id}", status_code=status.HTTP_200_OK)
+@limiter.limit("10/minute")
+async def delete_schedule(
+    request: Request,
+    schedule_id: int,
+    current_user: Annotated[User, Depends(require_role(["admin"]))],
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
+):
+    """
+    Desactiva/elimina un bloque de horario de categoría por su id.
+
+    Requiere administrador autenticado (JWT). Rate limit: 10 requests por minuto.
+
+    Rechaza 404 si el horario no existe y 409 si tiene citas activas vinculadas
+    (SCHEDULED o CONFIRMED), sin borrar nada en ese caso. La comprobación y el
+    borrado se ejecutan en la misma transacción con FOR UPDATE, de modo que una
+    reserva concurrente no puede colarse entre medio.
+    """
+    result = await db.execute(select(CategorySchedule).where(CategorySchedule.id == schedule_id))
+    schedule = result.scalar_one_or_none()
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Horario no encontrado")
+
+    # Bloquear la fila para serializar comprobación y borrado ante reservas
+    # concurrentes sobre el mismo horario (misma estrategia que F2-03 y
+    # delete_category).
+    await db.execute(
+        select(CategorySchedule).where(CategorySchedule.id == schedule_id).with_for_update()
+    )
+
+    # ¿Existen citas activas vinculadas a este horario?
+    active_result = await db.execute(
+        select(func.count(Appointment.id)).where(
+            and_(
+                Appointment.specialty == schedule.name,
+                Appointment.status.in_([AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED]),
+            )
+        )
+    )
+    active_count = active_result.scalar_one()
+    if active_count > 0:
+        # 409 sin borrar: solo SELECTs, la sesión se revierte al cerrarse.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"No se puede desactivar el horario '{schedule.name}': tiene citas activas",
+        )
+
+    await db.execute(delete(CategorySchedule).where(CategorySchedule.id == schedule_id))
+    await db.commit()
+    return {"message": f"Horario {schedule.name} desactivado correctamente"}
+
+
 @router.get("/schedules", response_model=List[CategoryScheduleResponse])
 @limiter.limit("10/minute")
 async def list_schedules(
