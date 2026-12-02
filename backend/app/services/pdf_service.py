@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -7,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.medical_record_repository import MedicalRecordRepository
 from app.repositories.user_repository import UserRepository
+
+logger = logging.getLogger(__name__)
 
 # Path to fonts directory
 FONT_DIR = Path(__file__).parent / "fonts"
@@ -32,8 +35,7 @@ class MedicalRecordPDF(FPDF):
                 self._font_family = "DejaVu"
             except Exception as e:
                 # If fonts are corrupted (as seen in the logs), fall back to Helvetica
-                import logging
-                logging.getLogger(__name__).warning(f"Failed to load custom fonts, falling back to Helvetica: {e}")
+                logger.warning("Failed to load custom fonts, falling back to Helvetica: %s", e)
                 self._font_family = "Helvetica"
     
     def header(self):
@@ -100,18 +102,20 @@ async def generate_medical_record_pdf(patient_id: int, db: AsyncSession) -> Byte
         for key, value in survey.items():
             # Format key nicely
             formatted_key = key.replace('_', ' ').title()
-            # Handle different value types
+            # Handle different value types sin truncamiento silencioso (HP-12).
             if isinstance(value, (list, dict)):
-                value_str = str(value)[:100]  # Limit length
+                value_str = str(value)
             else:
-                value_str = str(value)[:100] if value else "N/A"
+                value_str = str(value) if value else "N/A"
             
-            # Use cell instead of multi_cell to avoid wrapping issues
+            # multi_cell renderiza con wrapping automático: texto largo no se trunca
+            # y nunca se omite un campo en silencio; cualquier fallo se registra
+            # y se propaga para que el documento no quede incompleto sin avisar.
             try:
-                pdf.cell(0, 6, f'{formatted_key}: {value_str}', new_x='LMARGIN', new_y='NEXT')
-            except Exception:
-                # If cell fails, skip this field
-                pass
+                pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f'{formatted_key}: {value_str}')
+            except Exception as exc:
+                logger.error("Fallo al renderizar campo de encuesta '%s': %s", formatted_key, exc)
+                raise
         
         pdf.ln(5)
     
@@ -126,40 +130,40 @@ async def generate_medical_record_pdf(patient_id: int, db: AsyncSession) -> Byte
             
             pdf.set_font(pdf._font_family, '', 11)
             
-            # Entry details
+            # Entry details sin truncamiento silencioso (HP-12): multi_cell con
+            # wrapping, valores completos y fallo explícito si un campo no
+            # renderiza (el documento nunca queda incompleto sin avisar).
             try:
                 if 'timestamp' in entry:
-                    pdf.cell(0, 6, f"Fecha: {entry['timestamp']}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Fecha: {entry['timestamp']}")
                 
                 if 'entry_type' in entry:
                     entry_type = entry['entry_type']
                     type_label = 'Consulta' if entry_type == 'consultation' else 'Resultado de Laboratorio'
-                    pdf.cell(0, 6, f"Tipo: {type_label}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Tipo: {type_label}")
                 
                 if 'specialty' in entry and entry['specialty']:
-                    pdf.cell(0, 6, f"Especialidad: {entry['specialty']}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Especialidad: {entry['specialty']}")
                 
                 if 'doctor_name' in entry and entry['doctor_name']:
-                    pdf.cell(0, 6, f"Doctor: {entry['doctor_name']}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Doctor: {entry['doctor_name']}")
                 
                 if 'diagnosis' in entry and entry['diagnosis']:
-                    diag_text = str(entry['diagnosis'])[:100]
-                    pdf.cell(0, 6, f"Diagnóstico: {diag_text}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Diagnóstico: {entry['diagnosis']}")
                 
                 if 'notes' in entry and entry['notes']:
-                    notes_text = str(entry['notes'])[:100]
-                    pdf.cell(0, 6, f"Notas: {notes_text}", new_x='LMARGIN', new_y='NEXT')
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, f"Notas: {entry['notes']}")
                 
                 if 'results' in entry and entry['results']:
                     # Format results dict nicely
                     if isinstance(entry['results'], dict):
-                        results_text = "Resultados: " + ", ".join([f"{k}: {v}" for k, v in entry['results'].items()])[:100]
+                        results_text = "Resultados: " + ", ".join([f"{k}: {v}" for k, v in entry['results'].items()])
                     else:
-                        results_text = f"Resultados: {str(entry['results'])[:100]}"
-                    pdf.cell(0, 6, results_text, new_x='LMARGIN', new_y='NEXT')
-            except Exception:
-                # If any field fails, skip it
-                pass
+                        results_text = f"Resultados: {str(entry['results'])}"
+                    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin, 6, results_text)
+            except Exception as exc:
+                logger.error("Fallo al renderizar entrada #%d del historial médico: %s", idx, exc)
+                raise
             
             pdf.ln(3)
     
