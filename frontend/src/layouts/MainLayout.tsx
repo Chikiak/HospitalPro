@@ -20,15 +20,25 @@ export default function MainLayout({ children }: MainLayoutProps) {
     { label: 'Perfil', icon: User, path: '/profile' },
   ]
 
-  // Navigation for staff
+  // Navigation for staff-like roles (admin, doctor, staff)
   const staffNav = [
     { label: 'Inicio', icon: LayoutDashboard, path: '/' },
     { label: 'Calendario', icon: Calendar, path: '/admin/calendar' },
     { label: 'Configuración', icon: HeartPulse, path: '/admin/settings' },
   ]
 
-  // Select navigation based on user role
-  const navItems = user?.role === 'staff' ? staffNav : patientNav
+  // Mapa único de capacidades por rol (HP-06): admin y doctor reciben la
+  // navegación de personal y su etiqueta real, nunca enlaces de paciente.
+  const isStaffLike = (role?: string) => role === 'staff' || role === 'admin' || role === 'doctor'
+  const roleLabels: Record<string, string> = {
+    patient: 'Paciente',
+    staff: 'Personal Administrativo',
+    admin: 'Administrador',
+    doctor: 'Doctor',
+  }
+
+  const navItems = isStaffLike(user?.role) ? staffNav : patientNav
+  const roleLabel = roleLabels[user?.role ?? ''] || 'Usuario'
 
   return (
     <div className="min-h-screen bg-slate-50 flex font-sans">
@@ -120,10 +130,10 @@ export default function MainLayout({ children }: MainLayoutProps) {
               <div className="flex items-center gap-4 pl-6 border-l border-slate-200">
                 <div className="text-right hidden sm:block">
                   <p className="text-sm font-black text-slate-900 leading-none">
-                    {user?.role === 'staff' ? 'Personal Administrativo' : user?.full_name || 'Usuario'}
+                    {isStaffLike(user?.role) ? roleLabel : user?.full_name || 'Usuario'}
                   </p>
                   <p className="text-[10px] font-bold text-primary uppercase tracking-widest mt-1">
-                    {user?.role === 'staff' ? 'Staff' : 'Paciente'}
+                    {user?.role === 'staff' ? 'Staff' : isStaffLike(user?.role) ? roleLabels[user?.role] : 'Paciente'}
                   </p>
                 </div>
                 <div className="h-12 w-12 rounded-2xl bg-primary text-white flex items-center justify-center font-black shadow-lg shadow-primary/20 cursor-pointer transition-transform hover:scale-110 active:scale-95">
