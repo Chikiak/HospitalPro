@@ -60,7 +60,7 @@ export default function AppointmentSearch() {
   // Fetch categories desde el catálogo público (sin plantilla administrativa).
   // Un fallo de API se expone como error visible: nunca se cae a datos mock en
   // producción (HP-10).
-  const { data: categories = [], isLoading: categoriesLoading, error: categoriesError } =
+  const { data: categories = [], error: categoriesError } =
     useQuery<Category[]>({
       queryKey: ['categories'],
       queryFn: async () => {
