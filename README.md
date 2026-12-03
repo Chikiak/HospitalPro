@@ -13,7 +13,7 @@ Se ha seleccionado un stack moderno, robusto y escalable, priorizando la segurid
 *   **Integración Legacy:** Librería `oracledb` para consultas de solo lectura a la Base de Datos Oracle.
 *   **Procesamiento de Documentos:**
     *   `Pandas` + `OpenPyXL`: Generación de hojas de cálculo Excel para médicos.
-    *   `WeasyPrint`: Generación de PDF clínicos profesionales.
+    *   `fpdf`: Generación de PDF clínicos profesionales.
 
 ### Frontend (Interfaz de Usuario)
 *   **Framework:** React (Vite) + TypeScript.
@@ -63,18 +63,28 @@ docker compose -f compose.dev.yml up -d
 ```bash
 # Ver logs de todos los servicios (desarrollo)
 docker compose -f compose.dev.yml logs -f
+# Ver logs de todos los servicios (producción)
+docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml logs -f
 
 # Ver logs de un servicio específico
 docker compose -f compose.dev.yml logs -f backend
+# Ver logs de un servicio específico (producción)
+docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml logs -f backend
 
 # Detener todos los servicios
 docker compose -f compose.dev.yml down
+# Detener todos los servicios (producción)
+docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml down
 
 # Reconstruir imágenes
 docker compose -f compose.dev.yml build
+# Reconstruir imágenes (producción)
+docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml build
 
 # Reiniciar un servicio
 docker compose -f compose.dev.yml restart backend
+# Reiniciar un servicio (producción)
+docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml restart backend
 ```
 
 > **Producción:** usar `compose.prod.yml` (requiere `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` y `VITE_API_URL` definidos, sin valores por defecto inseguros):
