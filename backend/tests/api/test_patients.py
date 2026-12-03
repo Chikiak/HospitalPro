@@ -643,3 +643,84 @@ async def test_verify_identity_staff_403(
         f"/admin/patients/{patient.id}/verify-identity", headers=headers
     )
     assert response.status_code == 403, response.text
+
+
+# ── HP-02 · M3: escritura de admisión sin guard de identidad ────────────────
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_not_verified_200_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente NO validado PATCH de SU propia admisión -> 200.
+
+    La escritura de admisión es de nivel 1 por diseño: el guard
+    identity_verified gatea la LECTURA (historial, historia clínica, PDF), no
+    la admisión. No se añade el guard al PATCH para no romper el registro.
+    """
+    patient = await _create_verified_patient(test_db, "70000000011", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{patient.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Hipertensión",
+                "current_medications": "Losartán",
+            },
+            "allergies": "Ninguna",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["medical_history"]["chronic_diseases"] == "Hipertensión"
+    assert data["allergies"] == "Ninguna"
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_verified_200_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente validado PATCH de SU propia admisión -> 200."""
+    patient = await _create_verified_patient(test_db, "70000000012", identity_verified=True)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{patient.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Asma",
+            },
+            "allergies": "Polen",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["medical_history"]["chronic_diseases"] == "Asma"
+    assert data["allergies"] == "Polen"
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_other_patient_403_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente sobre datos de OTRO paciente sigue en 403 (ownership intacto)."""
+    owner = await _create_verified_patient(test_db, "70000000013", identity_verified=True)
+    other = await _create_verified_patient(test_db, "70000000014", identity_verified=False)
+    token = create_access_token({"sub": owner.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{other.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Falso",
+            },
+        },
+        headers=headers,
+    )
+    assert response.status_code == 403, response.text

@@ -39,10 +39,21 @@ async def update_medical_history(
     
     Requires authentication. Patients can only update their own medical history.
     Medical professionals (doctor, admin, staff) can update any patient's history.
+
+    Diseño (observación M3 de la revisión HP-02): este endpoint es el flujo de
+    admisión/registro (lo consumen AdmissionForm y RegisterStep2), así que la
+    escritura de admisión es de nivel 1 por diseño: un paciente autenticado puede
+    PATCHear su propia admisión aunque su identidad no esté verificada. El control
+    identity_verified gatea solo la LECTURA de datos clínicos (GET
+    /medical-history, GET /medical-record, PDF), no la admisión. La propiedad se
+    mantiene: escribir sobre datos de otro paciente devuelve 403; este endpoint no
+    aplica el guard de identidad.
     """
     logger = logging.getLogger(__name__)
 
     try:
+        # M3: escritura de admisión = nivel 1 por diseño; no hay guard
+        # identity_verified aquí (gatean la lectura, no el registro). Solo ownership.
         # Check authorization: patients can only access their own data
         if current_user.role == UserRole.PATIENT and current_user.id != patient_id:
             logger.warning(f"Unauthorized access attempt: User {current_user.id} tried to update patient {patient_id}")
