@@ -29,6 +29,9 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       STAFF_PASSWORD: ${STAFF_PASSWORD:?STAFF_PASSWORD is required}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
     volumes:
       - ./backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -39,6 +42,8 @@ services:
       context: ./frontend
     ports:
       - "5173:80"
+    environment:
+      - VITE_API_URL=${VITE_API_URL:-http://localhost:8000}
     restart: always
 
 volumes:

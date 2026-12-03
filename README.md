@@ -48,9 +48,9 @@ cp .env.docker.example .env
 # Editar .env y cambiar SECRET_KEY y credenciales
 ```
 
-3. **Iniciar todos los servicios:**
+3. **Iniciar todos los servicios (desarrollo):**
 ```bash
-docker compose up -d
+docker compose -f compose.dev.yml up -d
 ```
 
 4. **Acceder a las aplicaciones:**
@@ -61,21 +61,26 @@ docker compose up -d
 ### Comandos Útiles
 
 ```bash
-# Ver logs de todos los servicios
-docker compose logs -f
+# Ver logs de todos los servicios (desarrollo)
+docker compose -f compose.dev.yml logs -f
 
 # Ver logs de un servicio específico
-docker compose logs -f backend
+docker compose -f compose.dev.yml logs -f backend
 
 # Detener todos los servicios
-docker compose down
+docker compose -f compose.dev.yml down
 
 # Reconstruir imágenes
-docker compose build
+docker compose -f compose.dev.yml build
 
 # Reiniciar un servicio
-docker compose restart backend
+docker compose -f compose.dev.yml restart backend
 ```
+
+> **Producción:** usar `compose.prod.yml` (requiere `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` y `VITE_API_URL` definidos, sin valores por defecto inseguros):
+> ```bash
+> docker compose --env-file /ruta/a/tu/.env -f compose.prod.yml up -d
+> ```
 
 ### Desarrollo
 
