@@ -187,6 +187,86 @@ describe('MainLayout', () => {
     expect(screen.getByText('PA')).toBeInTheDocument()
   })
 
+  it('displays PA avatar initials for staff', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 1,
+        dni: null,
+        full_name: 'Personal',
+        role: 'staff',
+        is_active: true,
+      },
+      isAuthenticated: true,
+      isLoading: false,
+      login: vi.fn(),
+      staffLogin: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    })
+
+    renderWithRouter(<MainLayout>Test Content</MainLayout>)
+
+    // Should display "PA" for staff avatar
+    expect(screen.getByText('PA')).toBeInTheDocument()
+  })
+
+  it('renders staff navigation for admin (not patient links)', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 1,
+        dni: '11111111111',
+        full_name: 'Admin Uno',
+        role: 'admin',
+        is_active: true,
+      },
+      isAuthenticated: true,
+      isLoading: false,
+      login: vi.fn(),
+      staffLogin: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    })
+
+    renderWithRouter(<MainLayout>Test Content</MainLayout>)
+
+    // Admin recibe navegación de personal (calendario, configuración)
+    expect(screen.getByRole('link', { name: /calendario/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /configuración/i })).toBeInTheDocument()
+    // Y no enlaces exclusivos de paciente
+    expect(screen.queryByRole('link', { name: /mis turnos/i })).not.toBeInTheDocument()
+    // Nunca se le etiqueta como "Paciente"
+    expect(screen.queryByText(/paciente/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/administrador/i).length).toBeGreaterThan(0)
+  })
+
+  it('renders staff navigation for doctor (not patient links)', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 1,
+        dni: '55555555555',
+        full_name: 'Dra. Médica',
+        role: 'doctor',
+        is_active: true,
+      },
+      isAuthenticated: true,
+      isLoading: false,
+      login: vi.fn(),
+      staffLogin: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    })
+
+    renderWithRouter(<MainLayout>Test Content</MainLayout>)
+
+    // Doctor recibe navegación de personal (calendario, configuración)
+    expect(screen.getByRole('link', { name: /calendario/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /configuración/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /mis turnos/i })).not.toBeInTheDocument()
+    // Nunca se le etiqueta como "Paciente"
+    expect(screen.queryByText(/paciente/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/doctor/i).length).toBeGreaterThan(0)
+  })
+
   it('displays user first initial for patient avatar', () => {
     mockUseAuth.mockReturnValue({
       user: {

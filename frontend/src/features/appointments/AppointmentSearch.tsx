@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '../../lib/api'
-import { Calendar, Search } from 'lucide-react'
+import { Calendar, Search, AlertTriangle } from 'lucide-react'
 
 // Types
 // Nota: esta interfaz refleja el catálogo público /appointments/categories
@@ -22,7 +22,9 @@ interface TimeSlot {
 // Constants
 const MAX_SLOTS_TO_DISPLAY = 3
 
-// Mock data for fallback
+// Mock data solo para desarrollo/tests explícitos (opt-in vía VITE_MOCK_DATA=true).
+// En producción NUNCA se usan: un fallo de API muestra un error real en lugar de
+// datos inventados que el usuario podría intentar reservar.
 const MOCK_CATEGORIES: Category[] = [
   { id: 1, category_type: 'specialty', name: 'Cardiología' },
   { id: 2, category_type: 'specialty', name: 'Traumatología' },
@@ -47,54 +49,52 @@ const MOCK_SLOTS: TimeSlot[] = [
   },
 ]
 
+// Opt-in explícito para datos ficticios (solo desarrollo/tests).
+const USE_MOCK_DATA = import.meta.env.VITE_MOCK_DATA === 'true'
+
 export default function AppointmentSearch() {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null)
   const [showSuggestions, setShowSuggestions] = useState(false)
 
   // Fetch categories desde el catálogo público (sin plantilla administrativa).
-  // Si falla (p. ej. 403 en entornos sin el endpoint público), cae a MOCK_CATEGORIES
-  // para no romper la reserva de pacientes.
-  const { data: categories = MOCK_CATEGORIES } = useQuery<Category[]>({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      try {
+  // Un fallo de API se expone como error visible: nunca se cae a datos mock en
+  // producción (HP-10).
+  const { data: categories = [], error: categoriesError } =
+    useQuery<Category[]>({
+      queryKey: ['categories'],
+      queryFn: async () => {
+        if (USE_MOCK_DATA) return MOCK_CATEGORIES
         const response = await api.get('/appointments/categories')
-        return Array.isArray(response.data) ? response.data : MOCK_CATEGORIES
-      } catch (error) {
-        console.warn('API not available, using mock data:', error)
-        return MOCK_CATEGORIES
-      }
-    },
-  })
+        return Array.isArray(response.data) ? response.data : []
+      },
+    })
 
   // Fetch available slots for selected category
-  const { data: slots = [], isLoading: slotsLoading } = useQuery<TimeSlot[]>({
+  const { data: slots = [], isLoading: slotsLoading, error: slotsError } = useQuery<TimeSlot[]>({
     queryKey: ['available-slots', selectedCategory?.id],
     queryFn: async () => {
       if (!selectedCategory) return []
-
-      try {
-        // Calculate today's date for the API call (not needed for next-slots but kept for reference if needed)
-        // const today = new Date()
-        // const dateStr = today.toISOString().split('T')[0]
-
-        const response = await api.get(`/appointments/slots`, {
-          params: {
-            category_name: selectedCategory.name,
-            category_type: selectedCategory.category_type,
-          },
-        })
-
-        // The API should return TimeSlot objects
-        return Array.isArray(response.data) ? response.data.slice(0, MAX_SLOTS_TO_DISPLAY) : MOCK_SLOTS
-      } catch (error) {
-        console.warn('API not available, using mock data:', error)
-        return MOCK_SLOTS
-      }
+      if (USE_MOCK_DATA) return MOCK_SLOTS
+      const response = await api.get(`/appointments/slots`, {
+        params: {
+          category_name: selectedCategory.name,
+          category_type: selectedCategory.category_type,
+        },
+      })
+      return Array.isArray(response.data) ? response.data.slice(0, MAX_SLOTS_TO_DISPLAY) : []
     },
     enabled: !!selectedCategory,
   })
+
+  // Mensaje de error visible en producción sin usar setState durante el render
+  // (evita bucles de re-render infinito). Nunca se mezclan datos ficticios con
+  // acciones reales (HP-10).
+  const apiError = useMemo(() => {
+    if (slotsError) return 'No se pudieron cargar los turnos disponibles. Intente nuevamente más tarde.'
+    if (categoriesError) return 'No se pudieron cargar las especialidades y laboratorios. Intente nuevamente más tarde.'
+    return null
+  }, [categoriesError, slotsError])
 
   // Filter categories based on search query
   const filteredCategories = useMemo(() => {
@@ -164,6 +164,14 @@ export default function AppointmentSearch() {
           Busque por especialidad o laboratorio para ver turnos disponibles
         </p>
       </div>
+
+      {/* Error visible en producción cuando la API falla (HP-10). */}
+      {apiError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-rose-800 flex items-start gap-3">
+          <AlertTriangle size={20} />
+          <span>{apiError}</span>
+        </div>
+      )}
 
       {/* Search Input with Autosuggest */}
       <div className="premium-card">

@@ -267,9 +267,20 @@ export default function Dashboard() {
           ) : displayedAppointments.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 space-y-4">
               <Calendar className="h-16 w-16 text-slate-300" />
-              <p className="text-slate-500 font-medium">
-                No hay turnos para hoy
-              </p>
+              {user?.role === 'doctor' ? (
+                <>
+                  <p className="text-slate-500 font-medium">Sin pacientes asignados</p>
+                  <p className="text-xs text-slate-400 text-center max-w-xs">
+                    La asignación médico-paciente aún no está modelada en el
+                    sistema; cuando se asigne un paciente, aquí aparecerán sus
+                    turnos de hoy.
+                  </p>
+                </>
+              ) : (
+                <p className="text-slate-500 font-medium">
+                  No hay turnos para hoy
+                </p>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-50">

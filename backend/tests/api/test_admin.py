@@ -21,6 +21,7 @@ DOCTOR_DNI = "55555555555"
 
 ADMIN_WRITE_ENDPOINTS = [
     ("POST", "/admin/schedules"),
+    ("DELETE", "/admin/schedules/1"),
     ("POST", "/admin/categories"),
     ("DELETE", "/admin/categories/Cardiology"),
     ("POST", "/admin/allowed-persons"),
@@ -736,3 +737,81 @@ async def test_delete_category_nonexistent_200(client: AsyncClient, admin_header
     """Categoría inexistente (sin horarios ni citas): 200, borrado idempotente."""
     response = await client.delete("/admin/categories/Radiology", headers=admin_headers)
     assert response.status_code == 200
+
+
+# ── HP-08: DELETE /admin/schedules/{id} desactiva un horario de forma segura ──
+
+
+@pytest.mark.asyncio
+async def test_delete_schedule_removes_block_200(client: AsyncClient, admin_headers: dict):
+    """Desactivar un horario sin citas activas: 200 y el bloque desaparece del listado."""
+    create_response = await client.post("/admin/schedules", json=SCHEDULE_PAYLOAD, headers=admin_headers)
+    assert create_response.status_code == 201
+    schedule_id = create_response.json()["id"]
+
+    response = await client.delete(f"/admin/schedules/{schedule_id}", headers=admin_headers)
+    assert response.status_code == 200, response.text
+
+    list_response = await client.get("/admin/schedules", headers=admin_headers)
+    schedules = list_response.json()
+    assert not any(s["id"] == schedule_id for s in schedules), "El horario desactivado no debe seguir listado"
+
+
+@pytest.mark.asyncio
+async def test_delete_schedule_with_active_appointment_409(
+    client: AsyncClient, test_db: AsyncSession, admin_headers: dict
+):
+    """Desactivar un horario con citas activas: 409 y el horario se conserva (sin efectos parciales)."""
+    create_response = await client.post("/admin/schedules", json=SCHEDULE_PAYLOAD, headers=admin_headers)
+    schedule_id = create_response.json()["id"]
+
+    # Paciente con una cita activa (SCHEDULED) vinculada a la especialidad del horario.
+    test_db.add(
+        User(dni="PACIENTE_HP08", hashed_password="hashed", full_name="Paciente HP-08", role=UserRole.PATIENT, is_active=True)
+    )
+    await test_db.commit()
+    result = await test_db.execute(select(User).where(User.dni == "PACIENTE_HP08"))
+    patient = result.scalar_one()
+    test_db.add(
+        Appointment(
+            patient_id=patient.id,
+            appointment_date=datetime.now() + timedelta(days=7),
+            specialty=SCHEDULE_PAYLOAD["name"],
+            status=AppointmentStatus.SCHEDULED,
+        )
+    )
+    await test_db.commit()
+
+    response = await client.delete(f"/admin/schedules/{schedule_id}", headers=admin_headers)
+    assert response.status_code == 409, response.text
+    assert "citas activas" in response.json()["detail"].lower()
+
+    # El horario debe seguir presente (no se borró nada).
+    list_response = await client.get("/admin/schedules", headers=admin_headers)
+    schedules = list_response.json()
+    assert any(s["id"] == schedule_id for s in schedules), "El horario con citas activas no debe desactivarse"
+
+
+@pytest.mark.asyncio
+async def test_delete_schedule_nonexistent_404(client: AsyncClient, admin_headers: dict):
+    """Horario inexistente: 404."""
+    response = await client.delete("/admin/schedules/999999", headers=admin_headers)
+    assert response.status_code == 404, response.text
+
+
+@pytest.mark.asyncio
+async def test_delete_schedule_requires_admin_role(
+    client: AsyncClient, admin_headers: dict, patient_headers: dict, staff_headers: dict
+):
+    """Solo admin puede desactivar horarios; patient/staff reciben 403."""
+    create_response = await client.post("/admin/schedules", json=SCHEDULE_PAYLOAD, headers=admin_headers)
+    schedule_id = create_response.json()["id"]
+
+    for headers in [patient_headers, staff_headers]:
+        response = await client.delete(f"/admin/schedules/{schedule_id}", headers=headers)
+        assert response.status_code == 403, f"{headers} debería recibir 403"
+
+    # El horario debe conservarse intacto.
+    list_response = await client.get("/admin/schedules", headers=admin_headers)
+    schedules = list_response.json()
+    assert any(s["id"] == schedule_id for s in schedules)
