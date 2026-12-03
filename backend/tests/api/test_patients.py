@@ -2,10 +2,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token
 from app.models.user import User, UserRole
+from app.models.patient import TriageData
 from app.repositories.allowed_person_repository import AllowedPersonRepository
 from app.repositories.medical_record_repository import MedicalRecordRepository
 from app.repositories.triage_repository import TriageRepository
@@ -473,3 +475,343 @@ async def test_update_medical_history_falla_entre_triage_e_historia_hace_rollbac
 
     medical_record_repo = MedicalRecordRepository(test_db)
     assert await medical_record_repo.get_by_patient_id(patient_id) is None
+
+
+async def _create_verified_patient(
+    test_db: AsyncSession, dni: str, identity_verified: bool = False
+) -> User:
+    """Crea un paciente (con triage_data) y devuelve el objeto User."""
+    allowed_repo = AllowedPersonRepository(test_db)
+    await allowed_repo.bulk_create([{"dni": dni}])
+    test_db.add(
+        User(
+            dni=dni,
+            hashed_password="hashed",
+            full_name="Test Patient",
+            role=UserRole.PATIENT,
+            is_active=True,
+            identity_verified=identity_verified,
+        )
+    )
+    await test_db.commit()
+    result = await test_db.execute(select(User).where(User.dni == dni))
+    patient = result.scalar_one()
+    test_db.add(
+        TriageData(
+            patient_id=patient.id,
+            medical_history={"chronic_diseases": "Diabetes"},
+            allergies="Penicillin",
+        )
+    )
+    await test_db.commit()
+    return patient
+
+
+# ── HP-02 · identity_verified guard ───────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_patient_not_verified_get_medical_history_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Nivel 1: paciente NO validado leyendo SU historial -> 403."""
+    patient = await _create_verified_patient(test_db, "70000000001", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-history", headers=headers
+    )
+    assert response.status_code == 403, response.text
+    assert "identidad" in response.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_patient_not_verified_get_pdf_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Nivel 1: paciente NO validado descargando SU PDF -> 403."""
+    patient = await _create_verified_patient(test_db, "70000000002", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-record/pdf", headers=headers
+    )
+    assert response.status_code == 403, response.text
+    assert "identidad" in response.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_patient_verified_get_own_medical_history_200(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Nivel 2: paciente validado leyendo SU historial -> 200 con sus datos."""
+    patient = await _create_verified_patient(test_db, "70000000003", identity_verified=True)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-history", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["patient_id"] == patient.id
+    assert data["medical_history"]["chronic_diseases"] == "Diabetes"
+
+
+@pytest.mark.asyncio
+async def test_patient_verified_get_other_patient_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Nivel 2: paciente validado leyendo historial de OTRO paciente -> 403."""
+    owner = await _create_verified_patient(test_db, "70000000004", identity_verified=True)
+    other = await _create_verified_patient(test_db, "70000000005", identity_verified=True)
+    token = create_access_token({"sub": owner.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{other.id}/medical-history", headers=headers
+    )
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.asyncio
+async def test_patient_not_verified_get_own_medical_record_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M1: paciente NO validado leyendo SU historia clínica -> 403.
+
+    Cubre el guard ``identity_verified`` de GET /{patient_id}/medical-record:
+    un paciente cuya identidad no está verificada no puede leer su propia
+    historia clínica.
+    """
+    patient = await _create_verified_patient(test_db, "70000000021", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-record", headers=headers
+    )
+    assert response.status_code == 403, response.text
+    assert "identidad" in response.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_patient_verified_get_own_medical_record_200(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M2: paciente validado leyendo SU historia clínica -> 200 con sus datos.
+
+    Cubre el guard ``identity_verified`` de GET /{patient_id}/medical-record:
+    un paciente verificado lee su propia historia clínica con éxito.
+    """
+    patient = await _create_verified_patient(test_db, "70000000022", identity_verified=True)
+    # El endpoint devuelve 404 si no existe historia clínica: la creamos explícitamente.
+    medical_record_repo = MedicalRecordRepository(test_db)
+    await medical_record_repo.create(
+        patient_id=patient.id,
+        registration_survey={"chronic_diseases": "Diabetes"},
+    )
+    await test_db.commit()
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-record", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["patient_id"] == patient.id
+    assert data["registration_survey"]["chronic_diseases"] == "Diabetes"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.DOCTOR, UserRole.ADMIN, UserRole.STAFF])
+async def test_professional_get_any_patient_medical_record_200(
+    client: AsyncClient, test_db: AsyncSession, role: UserRole
+):
+    """Médico/admin/staff no están sujetos al guard identity_verified.
+
+    El guard solo gatea a los pacientes; el acceso profesional a la historia
+    clínica de cualquier paciente sigue permitido (200), incluso si el
+    paciente no está verificado.
+    """
+    patient = await _create_verified_patient(test_db, "70000000023", identity_verified=False)
+    medical_record_repo = MedicalRecordRepository(test_db)
+    await medical_record_repo.create(
+        patient_id=patient.id,
+        registration_survey={"chronic_diseases": "Diabetes"},
+    )
+    await test_db.commit()
+
+    role_dni = {"doctor": "80000000101", "admin": "80000000102", "staff": "80000000103"}[role.value]
+    test_db.add(
+        User(
+            dni=role_dni,
+            hashed_password="hashed",
+            full_name=f"{role.value.title()} User",
+            role=role,
+            is_active=True,
+        )
+    )
+    await test_db.commit()
+    token = create_access_token({"sub": role_dni, "role": role.value})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        f"/patients/{patient.id}/medical-record", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["patient_id"] == patient.id
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_admin_200(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Endpoint validación: admin valida a un paciente -> 200 y marca verificado."""
+    patient = await _create_verified_patient(test_db, "70000000006", identity_verified=False)
+    test_db.add(
+        User(
+            dni="80000000001",
+            hashed_password="hashed",
+            full_name="Admin User",
+            role=UserRole.ADMIN,
+            is_active=True,
+        )
+    )
+    await test_db.commit()
+    token = create_access_token({"sub": "80000000001", "role": "admin"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.post(
+        f"/admin/patients/{patient.id}/verify-identity", headers=headers
+    )
+    assert response.status_code == 200, response.text
+
+    result = await test_db.execute(select(User).where(User.id == patient.id))
+    updated = result.scalar_one()
+    assert updated.identity_verified is True
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_patient_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Endpoint validación: paciente recibe 403."""
+    patient = await _create_verified_patient(test_db, "70000000007", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.post(
+        f"/admin/patients/{patient.id}/verify-identity", headers=headers
+    )
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_staff_403(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Endpoint validación: staff recibe 403."""
+    patient = await _create_verified_patient(test_db, "70000000008", identity_verified=False)
+    test_db.add(
+        User(
+            dni="80000000002",
+            hashed_password="hashed",
+            full_name="Staff User",
+            role=UserRole.STAFF,
+            is_active=True,
+        )
+    )
+    await test_db.commit()
+    token = create_access_token({"sub": "80000000002", "role": "staff"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.post(
+        f"/admin/patients/{patient.id}/verify-identity", headers=headers
+    )
+    assert response.status_code == 403, response.text
+
+
+# ── HP-02 · M3: escritura de admisión sin guard de identidad ────────────────
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_not_verified_200_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente NO validado PATCH de SU propia admisión -> 200.
+
+    La escritura de admisión es de nivel 1 por diseño: el guard
+    identity_verified gatea la LECTURA (historial, historia clínica, PDF), no
+    la admisión. No se añade el guard al PATCH para no romper el registro.
+    """
+    patient = await _create_verified_patient(test_db, "70000000011", identity_verified=False)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{patient.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Hipertensión",
+                "current_medications": "Losartán",
+            },
+            "allergies": "Ninguna",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["medical_history"]["chronic_diseases"] == "Hipertensión"
+    assert data["allergies"] == "Ninguna"
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_verified_200_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente validado PATCH de SU propia admisión -> 200."""
+    patient = await _create_verified_patient(test_db, "70000000012", identity_verified=True)
+    token = create_access_token({"sub": patient.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{patient.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Asma",
+            },
+            "allergies": "Polen",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["medical_history"]["chronic_diseases"] == "Asma"
+    assert data["allergies"] == "Polen"
+
+
+@pytest.mark.asyncio
+async def test_medical_history_admission_write_other_patient_403_documents_m3(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """M3: paciente sobre datos de OTRO paciente sigue en 403 (ownership intacto)."""
+    owner = await _create_verified_patient(test_db, "70000000013", identity_verified=True)
+    other = await _create_verified_patient(test_db, "70000000014", identity_verified=False)
+    token = create_access_token({"sub": owner.dni, "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/patients/{other.id}/medical-history",
+        json={
+            "medical_history": {
+                "chronic_diseases": "Falso",
+            },
+        },
+        headers=headers,
+    )
+    assert response.status_code == 403, response.text

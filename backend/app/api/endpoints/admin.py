@@ -10,6 +10,7 @@ from app.core.rate_limit import limiter
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.category_schedule import CategorySchedule
 from app.models.user import User
+from app.repositories.user_repository import UserRepository
 from app.schemas.category_schedule import (
     CategoryScheduleCreate,
     CategoryScheduleResponse,
@@ -299,3 +300,24 @@ async def add_allowed_person(
     await repo.bulk_create([{"dni": request_data.dni, "full_name": request_data.full_name}])
 
     return {"message": f"DNI {request_data.dni} agregado correctamente"}
+
+
+@router.post("/patients/{patient_id}/verify-identity", status_code=status.HTTP_200_OK)
+@limiter.limit("10/minute")
+async def verify_identity(
+    request: Request,
+    patient_id: int,
+    current_user: Annotated[User, Depends(require_role(["admin"]))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Marca la identidad de un paciente como verificada tras comprobación presencial (solo admin)."""
+    user_repo = UserRepository(db)
+    patient = await user_repo.get_by_id(patient_id)
+    if not patient:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Paciente no encontrado",
+        )
+    patient.identity_verified = True
+    await db.commit()
+    return {"message": f"Identidad verificada para el paciente {patient.dni}"}

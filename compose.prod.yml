@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required in production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
+      POSTGRES_DB: ${POSTGRES_DB:-hospital_pro}
+    # En producción la base de datos NO se publica al host.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: ./backend
+    depends_on:
+      - db
+    ports:
+      - "8000:8000"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required in production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
+      POSTGRES_DB: ${POSTGRES_DB:-hospital_pro}
+      POSTGRES_HOST: ${POSTGRES_HOST:-db}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      # Variables obligatorias (sin fallback inseguro). Generar con:
+      #   openssl rand -hex 32
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:?STAFF_PASSWORD is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      ENVIRONMENT: production
+      # En producción estos valores son obligatorios: nunca se inventan dominios.
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+    # Sin montaje de código en producción.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    restart: always
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # VITE_API_URL es obligatorio en producción: se empaqueta en el build.
+        VITE_API_URL: ${VITE_API_URL:?VITE_API_URL is required for production build}
+    ports:
+      - "80:80"
+    restart: always
+
+volumes:
+  postgres_data:

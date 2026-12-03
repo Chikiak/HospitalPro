@@ -76,14 +76,24 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Valida la estructura del compose y que no faltan variables requeridas.
+      # Valida la estructura de los compose y que no faltan variables requeridas.
       # Los valores son dummies exclusivos de CI: nunca son credenciales reales.
-      - name: Validar docker-compose.yml
+      - name: Validar compose.dev.yml y compose.prod.yml
         run: |
+          # compose.dev.yml: variables dummy de CI (mismo estilo que antes).
           POSTGRES_USER=ci POSTGRES_PASSWORD=ci POSTGRES_DB=ci \
           POSTGRES_HOST=db POSTGRES_PORT=5432 SECRET_KEY=ci \
           STAFF_PASSWORD=ci ADMIN_PASSWORD=ci \
-          docker compose config --quiet
+          docker compose -f compose.dev.yml config --quiet
+
+          # compose.prod.yml: variables dummy de CI + ALLOWED_HOSTS,
+          # ALLOWED_ORIGINS y VITE_API_URL (obligatorias en producción).
+          POSTGRES_USER=ci POSTGRES_PASSWORD=ci POSTGRES_DB=ci \
+          POSTGRES_HOST=db POSTGRES_PORT=5432 SECRET_KEY=ci \
+          STAFF_PASSWORD=ci ADMIN_PASSWORD=ci \
+          ALLOWED_HOSTS=ci.local ALLOWED_ORIGINS=http://ci.local \
+          VITE_API_URL=http://ci.local \
+          docker compose -f compose.prod.yml config --quiet
 
       - name: Construir imagen del backend
         uses: docker/build-push-action@v6

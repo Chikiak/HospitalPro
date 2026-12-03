@@ -1,9 +1,10 @@
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, get_password_hash
-from app.models.user import UserRole
+from app.models.user import User, UserRole
 from app.repositories.allowed_person_repository import AllowedPersonRepository
 from app.repositories.medical_record_repository import MedicalRecordRepository
 from app.repositories.user_repository import UserRepository
@@ -30,6 +31,12 @@ async def test_auto_create_medical_record_on_update_medical_history(
     )
     assert register_response.status_code == 201
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create auth token for patient
     token = create_access_token({"sub": "12345678901", "role": "patient"})
@@ -73,6 +80,12 @@ async def test_get_medical_record(client: AsyncClient, test_db: AsyncSession):
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create medical record
     medical_record_repo = MedicalRecordRepository(test_db)
@@ -111,6 +124,12 @@ async def test_get_medical_record_not_found(client: AsyncClient, test_db: AsyncS
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create auth token for patient
     token = create_access_token({"sub": "12345678901", "role": "patient"})
@@ -138,6 +157,12 @@ async def test_add_medical_record_entry_consultation(client: AsyncClient, test_d
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create medical record
     medical_record_repo = MedicalRecordRepository(test_db)
@@ -195,6 +220,12 @@ async def test_add_medical_record_entry_lab_result(client: AsyncClient, test_db:
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create medical record
     medical_record_repo = MedicalRecordRepository(test_db)
@@ -253,6 +284,12 @@ async def test_add_multiple_entries(client: AsyncClient, test_db: AsyncSession):
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create medical record
     medical_record_repo = MedicalRecordRepository(test_db)
@@ -321,6 +358,12 @@ async def test_add_entry_to_nonexistent_medical_record(client: AsyncClient, test
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create auth token for staff
     staff_allowed_repo = AllowedPersonRepository(test_db)
@@ -366,6 +409,12 @@ async def test_generate_medical_record_pdf(client: AsyncClient, test_db: AsyncSe
         },
     )
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "12345678901"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create medical record with data
     medical_record_repo = MedicalRecordRepository(test_db)

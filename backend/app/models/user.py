@@ -25,3 +25,4 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), nullable=False, default=UserRole.PATIENT)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    identity_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

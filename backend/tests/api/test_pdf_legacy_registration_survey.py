@@ -2,8 +2,10 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.security import create_access_token
+from app.models.user import User
 from app.repositories.allowed_person_repository import AllowedPersonRepository
 from app.repositories.medical_record_repository import MedicalRecordRepository
+from sqlalchemy import select
 
 
 @pytest.mark.asyncio
@@ -31,6 +33,12 @@ async def test_pdf_medical_record_legacy_non_dict_registration_survey(
     )
     assert register_response.status_code == 201, register_response.text
     patient_id = register_response.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder descargar su PDF
+    result = await test_db.execute(select(User).where(User.dni == "32323232302"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
 
     medical_record_repo = MedicalRecordRepository(test_db)
     await medical_record_repo.create(

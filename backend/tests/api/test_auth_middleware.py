@@ -1,6 +1,7 @@
 """Tests for authentication and authorization middleware."""
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, get_password_hash
@@ -115,6 +116,12 @@ async def test_patient_can_access_own_medical_record(client: AsyncClient, test_d
         },
     )
     patient_id = patient_response.json()["id"]
+    
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == "11111111111"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create token for patient
     token = create_access_token({"sub": "11111111111", "role": "patient"})
@@ -284,6 +291,12 @@ async def test_patient_can_download_own_pdf(client: AsyncClient, test_db: AsyncS
         },
     )
     patient_id = patient_response.json()["id"]
+    
+    # HP-02: marcar paciente como verificado para poder descargar su PDF
+    result = await test_db.execute(select(User).where(User.dni == "11111111111"))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
     
     # Create token for patient
     token = create_access_token({"sub": "11111111111", "role": "patient"})
