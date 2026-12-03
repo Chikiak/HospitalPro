@@ -190,6 +190,7 @@ async def test_http_error_4xx_still_works(client: AsyncClient, test_db, make_tok
         full_name="No History Patient",
         role=UserRole.PATIENT,
         is_active=True,
+        identity_verified=True,
     )
     test_db.add(patient)
     await test_db.flush()

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, get_password_hash
@@ -38,6 +39,12 @@ async def _create_patient(client: AsyncClient, test_db: AsyncSession, dni: str):
     )
     assert reg.status_code == 201
     patient_id = reg.json()["id"]
+
+    # HP-02: marcar paciente como verificado para poder leer sus datos clínicos
+    result = await test_db.execute(select(User).where(User.dni == dni))
+    patient_db = result.scalar_one()
+    patient_db.identity_verified = True
+    await test_db.commit()
 
     token = create_access_token({"sub": dni, "role": "patient"})
     headers = {"Authorization": f"Bearer {token}"}

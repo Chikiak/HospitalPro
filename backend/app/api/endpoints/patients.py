@@ -156,6 +156,13 @@ async def get_medical_history(
             detail="Paciente no encontrado",
         )
     
+    # Guard: patients must be identity-verified to view clinical data
+    if current_user.role == UserRole.PATIENT and not patient.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Su identidad no está verificada. Acérquese personalmente al hospital para validar su identidad y acceder a su historial clínico.",
+        )
+    
     # Get triage data
     triage_repo = TriageRepository(db)
     triage_data = await triage_repo.get_by_patient_id(patient_id)
@@ -236,6 +243,13 @@ async def get_medical_record(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Paciente no encontrado",
+        )
+    
+    # Guard: patients must be identity-verified to view clinical data
+    if current_user.role == UserRole.PATIENT and not patient.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Su identidad no está verificada. Acérquese personalmente al hospital para validar su identidad y acceder a su historia clínica.",
         )
     
     # Get medical record
@@ -321,6 +335,13 @@ async def get_medical_record_pdf(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Paciente no encontrado",
+        )
+    
+    # Guard: patients must be identity-verified to view clinical data
+    if current_user.role == UserRole.PATIENT and not patient.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Su identidad no está verificada. Acérquese personalmente al hospital para validar su identidad y descargar su PDF clínico.",
         )
     
     # Generate PDF
