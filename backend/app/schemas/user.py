@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.user import UserRole
@@ -37,3 +39,22 @@ class UserResponse(BaseModel):
         if hasattr(v, "value"):
             return v.value.lower()
         return v
+
+
+class UserIdentityUpdate(BaseModel):
+    """Schema para actualizar la propia identidad (DNI y nombre completo).
+
+    Solo aplica mientras ``identity_verified`` sea False; una vez verificada
+    la identidad, DNI y nombre son inmutables (ver PATCH /users/me).
+    """
+
+    dni: Optional[str] = Field(
+        None,
+        min_length=11,
+        max_length=11,
+        pattern=r"^\d{11}$",
+        description="Nuevo DNI/Cedula",
+    )
+    full_name: Optional[str] = Field(
+        None, min_length=1, max_length=255, description="Nombre completo"
+    )

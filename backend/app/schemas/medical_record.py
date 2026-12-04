@@ -100,6 +100,11 @@ class MedicalHistoryWrite(BaseModel):
     habits: Optional[str] = Field(
         None, max_length=2000, description="Patient habits"
     )
+    symptoms: Optional[str] = Field(
+        None,
+        max_length=2000,
+        description="Síntomas del paciente (texto libre, máximo 2000 caracteres)",
+    )
     other_medical_info: Optional[str] = Field(
         None, max_length=2000, description="Other medical info"
     )

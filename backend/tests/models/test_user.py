@@ -34,8 +34,16 @@ async def test_create_user_with_staff_role(test_db: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_user_dni_is_unique_indexed_notnull(test_db: AsyncSession):
-    """Test that DNI field has correct constraints (unique, indexed, not null)."""
+async def test_user_dni_is_indexed_notnull(test_db: AsyncSession):
+    """Test that DNI field is indexed and not null.
+
+    Desde HP-05 el DNI NO es globalmente único (unique=False): las colisiones
+    entre usuarios NO validados (identity_verified=false) se permiten a
+    propósito, pues otro pudo haberse confundido al escribirlo. La unicidad
+    solo se exige contra un usuario VALIDADO (identity_verified=true) en el
+    endpoint de cambio de identidad (PATCH /users/me), controlada a nivel de
+    aplicación.
+    """
     # Get the User table metadata
     user_table = User.__table__
     dni_column = user_table.c.dni
@@ -43,7 +51,7 @@ async def test_user_dni_is_unique_indexed_notnull(test_db: AsyncSession):
     # Check that dni column exists and has correct properties
     assert dni_column is not None
     assert dni_column.nullable is False  # not null constraint
-    assert dni_column.unique is True  # unique constraint
+    assert dni_column.unique is False  # NO es globalmente único (HP-05)
     assert dni_column.index is True  # indexed
 
 
