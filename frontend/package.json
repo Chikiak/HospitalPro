@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:ui": "vitest --ui",
-    "test:run": "NODE_OPTIONS=\"--experimental-require-module --localstorage-file ./.localstorage-test\" vitest run --maxWorkers=1"
+    "test:run": "vitest run --maxWorkers=1"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
