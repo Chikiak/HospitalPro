@@ -30,6 +30,7 @@ class UserResponse(BaseModel):
     full_name: str
     role: UserRole
     is_active: bool
+    identity_verified: bool = False
 
     @field_validator("role", mode="before")
     @classmethod

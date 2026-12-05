@@ -3,7 +3,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.security import get_password_hash, verify_password
+from app.core.security import create_access_token, get_password_hash, verify_password
 from app.models.system_config import SystemConfig
 from app.models.user import User, UserRole
 from app.repositories.allowed_person_repository import AllowedPersonRepository
@@ -788,3 +788,86 @@ async def test_verify_admin_plaintext_admin_password_returns_503(client: AsyncCl
     )
     assert response.status_code == 503
     assert "hash_config_passwords.py" in response.json()["detail"]
+
+
+# ── HP-05: identity_verified se expone en la sesión propia ────────────────
+
+@pytest.mark.asyncio
+async def test_login_devuelve_identity_verified_false_antes_de_validar(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Login de un usuario NO validado devuelve identity_verified=false."""
+    allowed_repo = AllowedPersonRepository(test_db)
+    await allowed_repo.bulk_create([{"dni": "12345678901"}])
+
+    await client.post(
+        "/auth/users/register",
+        json={
+            "dni": "12345678901",
+            "password": "testpassword123",
+            "full_name": "Test User",
+            "role": "patient",
+        },
+    )
+
+    response = await client.post(
+        "/auth/login/access-token",
+        json={"dni": "12345678901", "password": "testpassword123"},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"]["identity_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_patch_users_me_devuelve_identity_verified(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """PATCH /auth/users/me devuelve identity_verified con el valor correcto."""
+    allowed_repo = AllowedPersonRepository(test_db)
+    await allowed_repo.bulk_create([{"dni": "12345678901"}])
+
+    await client.post(
+        "/auth/users/register",
+        json={
+            "dni": "12345678901",
+            "password": "testpassword123",
+            "full_name": "Test User",
+            "role": "patient",
+        },
+    )
+
+    token = create_access_token(data={"sub": "12345678901", "role": "patient"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Antes de validar: identity_verified=false
+    response = await client.patch(
+        "/auth/users/me", json={"full_name": "Test User"}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["identity_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_login_devuelve_identity_verified_true_despues_de_validar(
+    client: AsyncClient, test_db: AsyncSession
+):
+    """Login de un usuario validado devuelve identity_verified=true."""
+    user = User(
+        dni="12345678902",
+        hashed_password=get_password_hash("testpassword123"),
+        full_name="Usuario Validado",
+        role=UserRole.PATIENT,
+        is_active=True,
+        identity_verified=True,
+    )
+    test_db.add(user)
+    await test_db.commit()
+
+    response = await client.post(
+        "/auth/login/access-token",
+        json={"dni": "12345678902", "password": "testpassword123"},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"]["identity_verified"] is True
