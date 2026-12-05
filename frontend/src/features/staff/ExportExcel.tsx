@@ -1,17 +1,7 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import ExcelJS from 'exceljs';
 import Button from '../../components/ui/Button';
 import api from '../../lib/api';
-
-interface PatientData {
-  id: number;
-  dni: string;
-  full_name: string;
-  is_active: boolean;
-  medical_history: Record<string, unknown> | null;
-  allergies: string | null;
-}
 
 export default function ExportExcel() {
   const [isExporting, setIsExporting] = useState(false);
@@ -22,83 +12,32 @@ export default function ExportExcel() {
     setError(null);
 
     try {
-      // Fetch patient data from backend
-      const response = await api.get<PatientData[]>('/patients/');
-      const patients = response.data;
+      // Request Excel file from backend (server-side generation with openpyxl)
+      const response = await api.get('/patients/export', {
+        responseType: 'blob',
+      });
 
-      if (patients.length === 0) {
-        setError('No hay pacientes registrados para exportar');
-        return;
+      // Extract filename from Content-Disposition header, with fallback
+      const contentDisposition = response.headers['content-disposition'];
+      let filename = `pacientes_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
+      if (contentDisposition) {
+        const match = contentDisposition.match(/filename="?([^"]+)"?/);
+        if (match?.[1]) {
+          filename = match[1];
+        }
       }
 
-      // Prepare data for Excel
-      const excelData = patients.map((patient) => {
-        // Extract medical history fields if available
-        const medicalHistory = patient.medical_history || {};
-        
-        return {
-          'ID': patient.id,
-          'DNI': patient.dni,
-          'Paciente': patient.full_name,
-          'Estado': patient.is_active ? 'Activo' : 'Inactivo',
-          'Alergias': patient.allergies || 'N/A',
-          // Add medical history fields dynamically
-          'Enfermedades Crónicas': medicalHistory.chronic_diseases || 'N/A',
-          'Cirugías Previas': medicalHistory.previous_surgeries || 'N/A',
-          'Medicación Actual': medicalHistory.current_medications || 'N/A',
-          'Antecedentes Familiares': medicalHistory.family_history || 'N/A',
-          'Hábitos': medicalHistory.habits || 'N/A',
-          'Otros Datos Médicos': medicalHistory.other_medical_info || 'N/A',
-        };
-      });
-
-      // Create workbook and worksheet using ExcelJS
-      const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet('Pacientes');
-
-      // Add headers
-      worksheet.columns = [
-        { header: 'ID', key: 'ID', width: 10 },
-        { header: 'DNI', key: 'DNI', width: 15 },
-        { header: 'Paciente', key: 'Paciente', width: 30 },
-        { header: 'Estado', key: 'Estado', width: 10 },
-        { header: 'Alergias', key: 'Alergias', width: 30 },
-        { header: 'Enfermedades Crónicas', key: 'Enfermedades Crónicas', width: 30 },
-        { header: 'Cirugías Previas', key: 'Cirugías Previas', width: 30 },
-        { header: 'Medicación Actual', key: 'Medicación Actual', width: 30 },
-        { header: 'Antecedentes Familiares', key: 'Antecedentes Familiares', width: 30 },
-        { header: 'Hábitos', key: 'Hábitos', width: 30 },
-        { header: 'Otros Datos Médicos', key: 'Otros Datos Médicos', width: 30 },
-      ];
-
-      // Add data rows
-      worksheet.addRows(excelData);
-
-      // Style the header row
-      worksheet.getRow(1).font = { bold: true };
-      worksheet.getRow(1).fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFE0E0E0' },
-      };
-
-      // Generate filename with current date
-      const now = new Date();
-      const dateStr = now.toLocaleDateString('sv-SE'); // YYYY-MM-DD format
-      const filename = `pacientes_${dateStr}.xlsx`;
-
-      // Generate and download the file
-      const buffer = await workbook.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { 
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
-      });
-      
       // Create download link and trigger download
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = filename;
+      document.body.appendChild(link);
       link.click();
+      link.remove();
       window.URL.revokeObjectURL(url);
 
     } catch (err) {

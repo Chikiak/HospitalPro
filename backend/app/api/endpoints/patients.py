@@ -389,3 +389,130 @@ async def bulk_create_allowed_persons(
         "message": f"Successfully created {len(created)} allowed persons",
         "count": len(created)
     }
+
+
+@router.get("/export")
+async def export_patients_excel(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(["doctor", "admin", "staff"]))],
+):
+    """
+    Export all patients to Excel.
+    
+    Generates an Excel file with all patients and their medical data
+    (DNI, name, status, allergies, and medical history fields).
+    
+    Requires authentication and role: doctor, admin, or staff.
+    """
+    import io
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    # Get all patients with triage data (same query as list_all_patients)
+    query = (
+        select(User, TriageData)
+        .outerjoin(TriageData, User.id == TriageData.patient_id)
+        .where(User.role == UserRole.PATIENT)
+        .order_by(User.id)
+    )
+
+    result = await db.execute(query)
+    rows = result.all()
+
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No hay pacientes registrados para exportar",
+        )
+
+    # Create workbook and worksheet
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pacientes"
+
+    # Headers
+    headers = [
+        "ID",
+        "DNI",
+        "Paciente",
+        "Estado",
+        "Alergias",
+        "Enfermedades Crónicas",
+        "Cirugías Previas",
+        "Medicación Actual",
+        "Antecedentes Familiares",
+        "Hábitos",
+        "Otros Datos Médicos",
+    ]
+
+    # Style for header row
+    header_font = Font(bold=True)
+    header_fill = PatternFill(type="solid", fgColor="FFE0E0E0")
+
+    # Write headers
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.font = header_font
+        cell.fill = header_fill
+
+    # Column widths
+    widths = [10, 15, 30, 10, 30, 30, 30, 30, 30, 30, 30]
+    for col, width in enumerate(widths, 1):
+        ws.column_dimensions[chr(64 + col)].width = width
+
+    # Write data rows
+    for row_idx, (user, triage) in enumerate(rows, 2):
+        medical_history = triage.medical_history if triage else {}
+        if not isinstance(medical_history, dict):
+            medical_history = {}
+
+        ws.cell(row=row_idx, column=1, value=user.id)
+        ws.cell(row=row_idx, column=2, value=user.dni)
+        ws.cell(row=row_idx, column=3, value=user.full_name)
+        ws.cell(
+            row=row_idx, column=4, value="Activo" if user.is_active else "Inactivo"
+        )
+        ws.cell(row=row_idx, column=5, value=triage.allergies if triage else "N/A")
+        ws.cell(
+            row=row_idx,
+            column=6,
+            value=medical_history.get("chronic_diseases", "N/A"),
+        )
+        ws.cell(
+            row=row_idx,
+            column=7,
+            value=medical_history.get("previous_surgeries", "N/A"),
+        )
+        ws.cell(
+            row=row_idx,
+            column=8,
+            value=medical_history.get("current_medications", "N/A"),
+        )
+        ws.cell(
+            row=row_idx,
+            column=9,
+            value=medical_history.get("family_history", "N/A"),
+        )
+        ws.cell(row=row_idx, column=10, value=medical_history.get("habits", "N/A"))
+        ws.cell(
+            row=row_idx,
+            column=11,
+            value=medical_history.get("other_medical_info", "N/A"),
+        )
+
+    # Save to BytesIO
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    # Generate filename with current date
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    filename = f"pacientes_{date_str}.xlsx"
+
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
