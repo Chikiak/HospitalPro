@@ -3,6 +3,7 @@ import MockAdapter from 'axios-mock-adapter'
 import api from '../lib/api'
 import {
   submitAdmission,
+  updateOwnIdentity,
   AdmissionServiceError,
   extractErrorDetail,
   type AdmissionPayload,
@@ -89,6 +90,7 @@ describe('admissionService', () => {
         phone: '3001234567',
         date_of_birth: '1990-01-01',
         emergency_contact: '3009876543',
+        symptoms: 'Dolor abdominal leve',
         current_medications: 'Metformina 500',
         chronic_diseases: ['Diabetes'],
         allergies: ['Penicilina'],
@@ -131,6 +133,7 @@ describe('admissionService', () => {
         phone: '3001234567',
         date_of_birth: '1990-01-01',
         emergency_contact: '3009876543',
+        symptoms: 'Dolor abdominal leve',
         chronic_diseases: ['Diabetes'],
         allergies: [],
         vitals: {
@@ -281,6 +284,72 @@ describe('admissionService', () => {
     expect(loggedText).not.toContain('3009876543')
     expect(loggedText).not.toContain(basePayload.identification.phone)
     expect(loggedText).not.toContain(basePayload.medicalHistory.emergencyContact)
+  })
+
+  it('updateOwnIdentity envía PATCH /auth/users/me con dni y full_name y retorna 200', async () => {
+    mock.onPatch('/auth/users/me').reply((config) => {
+      expect(JSON.parse(config.data as string)).toEqual({
+        dni: '60000000203',
+        full_name: 'Ana López Casada',
+      })
+      return [
+        200,
+        { id: 7, dni: '60000000203', full_name: 'Ana López Casada', role: 'patient', is_active: true },
+      ]
+    })
+
+    const result = await updateOwnIdentity({
+      dni: '60000000203',
+      firstName: 'Ana',
+      lastName: 'López Casada',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.dni).toBe('60000000203')
+    expect(result.full_name).toBe('Ana López Casada')
+  })
+
+  it('updateOwnIdentity envía solo los campos que se proporcionan (dni sin nombre)', async () => {
+    mock.onPatch('/auth/users/me').reply((config) => {
+      const body = JSON.parse(config.data as string)
+      expect(body.dni).toBe('60000000203')
+      expect(body.full_name).toBeUndefined()
+      return [200, { id: 7, dni: '60000000203', role: 'patient', is_active: true }]
+    })
+
+    const result = await updateOwnIdentity({ dni: '60000000203' })
+    expect(result.ok).toBe(true)
+    expect(result.dni).toBe('60000000203')
+  })
+
+  it('updateOwnIdentity 409 (identidad ya verificada) lanza AdmissionServiceError con detail del servidor', async () => {
+    mock.onPatch('/auth/users/me').reply(409, {
+      detail: 'No se puede modificar la identidad de un usuario cuya identidad ya está verificada',
+    })
+
+    try {
+      await updateOwnIdentity({ dni: '60000000203' })
+      expect(true).toBe(false) // no debería llegar
+    } catch (error) {
+      expect(error).toBeInstanceOf(AdmissionServiceError)
+      expect((error as AdmissionServiceError).status).toBe(409)
+      expect((error as AdmissionServiceError).detail).toContain('ya está verificada')
+    }
+  })
+
+  it('updateOwnIdentity 409 (DNI de usuario validado) lanza AdmissionServiceError con detail claro', async () => {
+    mock.onPatch('/auth/users/me').reply(409, {
+      detail: 'Ya existe un usuario validado con este DNI',
+    })
+
+    try {
+      await updateOwnIdentity({ dni: '60000000301' })
+      expect(true).toBe(false) // no debería llegar
+    } catch (error) {
+      expect(error).toBeInstanceOf(AdmissionServiceError)
+      expect((error as AdmissionServiceError).status).toBe(409)
+      expect((error as AdmissionServiceError).detail).toContain('validado')
+    }
   })
 })
 

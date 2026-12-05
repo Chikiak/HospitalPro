@@ -8,6 +8,9 @@ interface User {
   full_name: string
   role: 'patient' | 'doctor' | 'admin' | 'staff'
   is_active: boolean
+  /** Flag de identidad verificada del propio usuario (solo en la sesión de
+   * login/me; nunca se expone en respuestas de terceros). */
+  identity_verified?: boolean
 }
 
 interface AuthContextType {

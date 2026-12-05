@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_role
+from app.repositories.user_repository import UserRepository
 from app.core.rate_limit import (
     KEY_PREFIX_LOGIN,
     KEY_PREFIX_REGISTER,
@@ -20,7 +21,7 @@ from app.core.rate_limit import (
 from app.core.security import create_access_token, get_password_hash, verify_password
 from app.models.user import User, UserRole
 from app.schemas.auth import LoginRequest, StaffLoginRequest, Token
-from app.schemas.user import UserCreate, UserResponse
+from app.schemas.user import UserCreate, UserIdentityUpdate, UserResponse
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -208,6 +209,19 @@ async def register(
     )
     auth_service = AuthService(db)
 
+    # Unicidad de DNI en el registro público: se rechaza cualquier DNI que ya
+    # esté registrado, independientemente de si el usuario existente está
+    # validado. (La regla HP-05 de aceptar colisiones entre no validados se
+    # aplica solo al endpoint de cambio de identidad PATCH /users/me, no al
+    # alta; la restricción de unique en users.dni se eliminó precisamente para
+    # permitir esas colisiones en la edición, por lo que aquí se controla a
+    # nivel de aplicación.)
+    if await auth_service.get_user_by_dni(user_data.dni):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ya existe un usuario con este DNI",
+        )
+
     try:
         user = await auth_service.create_user(
             dni=user_data.dni,
@@ -227,3 +241,59 @@ async def register(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ya existe un usuario con este DNI",
         )
+
+
+@router.patch("/users/me", response_model=UserResponse)
+@limiter.limit("10/minute")
+async def update_own_identity(
+    request: Request,
+    data: UserIdentityUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserResponse:
+    """Actualiza la propia identidad (DNI y nombre completo).
+
+    Requiere autenticación. El usuario solo puede modificar su propia
+    identidad.
+
+    Reglas de negocio (HP-05):
+    - Si ``identity_verified=True``: cualquier cambio de DNI o nombre se
+      rechaza con 409 (identidad inmutable tras validar).
+    - Si ``identity_verified=False``: se permite el cambio.
+    - El DNI nuevo solo se rechaza si coincide con el DNI de un usuario
+      VALIDADO (identity_verified=true). Las colisiones entre no validados se
+      permiten a propósito (otro pudo haberse confundido al escribir); esta
+      regla está documentada en el modelo ``User`` (dni.unique=False) y aquí.
+    """
+    user_repo = UserRepository(db)
+    changes: dict[str, str] = {}
+    if data.dni is not None and data.dni != current_user.dni:
+        changes["dni"] = data.dni
+    if data.full_name is not None and data.full_name != current_user.full_name:
+        changes["full_name"] = data.full_name
+
+    if not changes:
+        return UserResponse.model_validate(current_user)
+
+    # Identidad inmutable tras validar.
+    if current_user.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede modificar la identidad de un usuario cuya identidad ya está verificada",
+        )
+
+    # Unicidad de DNI: solo se rechaza si coincide con un usuario VALIDADO.
+    # Las colisiones entre no validados se permiten a propósito.
+    if "dni" in changes:
+        existing = await user_repo.get_by_dni(changes["dni"])
+        if existing is not None and existing.identity_verified:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Ya existe un usuario validado con este DNI",
+            )
+
+    for field, value in changes.items():
+        setattr(current_user, field, value)
+    await db.commit()
+    await db.refresh(current_user)
+    return UserResponse.model_validate(current_user)

@@ -104,10 +104,11 @@ export const extractErrorDetail = (data: unknown): string | undefined => {
  * en `PATCH /patients/{patient_id}/medical-history`:
  *  - `medical_history` dict en snake_case con las claves whitelisteadas por
  *    `MedicalHistoryWrite` del backend:
- *    (`phone`, `date_of_birth`, `emergency_contact`, `vitals`,
+ *    (`phone`, `date_of_birth`, `emergency_contact`, `symptoms`, `vitals`,
  *    `current_medications`, `chronic_diseases`, `allergies`).
  *    `current_medications` se omite cuando es `undefined` (el backend lo acepta
- *    opcional). `symptoms` no es una clave whitelisteada, por eso no se envía.
+ *    opcional). `symptoms` se envía con el límite de 2000 caracteres que ya
+ *    acepta el endpoint.
  *  - `allergies` a nivel superior como string (aceptado por `TriageDataUpdate`).
  *
  * Los campos sensibles (`phone`, `emergency_contact`) viajan solo en el cuerpo
@@ -119,6 +120,7 @@ const mapToBackendBody = (payload: AdmissionPayload) => {
     phone: identification.phone,
     date_of_birth: identification.dateOfBirth,
     emergency_contact: medicalHistory.emergencyContact,
+    symptoms: medicalHistory.symptoms,
     current_medications: medicalHistory.currentMedications,
     chronic_diseases: medicalHistory.chronicDiseases,
     allergies: medicalHistory.allergies,
@@ -189,6 +191,93 @@ export const submitAdmission = async (
     throw new AdmissionServiceError(
       status ?? 0,
       'No se pudo enviar la admisión. Verifique su conexión e intente nuevamente.',
+      detail,
+    )
+  }
+}
+
+/** Datos editables de la propia identidad (DNI y nombres) que el usuario
+ * puede cambiar mientras su identidad no esté validada. */
+export interface EditableIdentity {
+  dni?: string
+  firstName?: string
+  lastName?: string
+}
+
+/** Respuesta de PATCH /auth/users/me (identidad del usuario autenticado).
+ * El backend devuelve el objeto de usuario directamente a nivel raíz
+ * (UserResponse), no envuelto bajo una clave `user`. */
+export interface UpdateOwnIdentityResponse {
+  ok: boolean
+  id: number
+  dni: string
+  full_name: string
+  role: string
+  is_active: boolean
+  detail?: string
+}
+
+/**
+ * Actualiza la propia identidad del usuario autenticado mediante
+ * `PATCH /auth/users/me`.
+ *
+ * Reglas del backend (HP-05):
+ * - 409 si el usuario ya está validado (identidad inmutable).
+ * - 409 si el nuevo DNI coincide con el de un usuario validado.
+ * - 200 en caso correcto; se persiste y devuelve el usuario actualizado.
+ *
+ * @throws {AdmissionServiceError} con status 409 (y detail del servidor) cuando
+ *   la identidad no se puede cambiar, 401/422/500 en otros fallos.
+ */
+export const updateOwnIdentity = async (
+  data: EditableIdentity,
+): Promise<UpdateOwnIdentityResponse> => {
+  const body: Record<string, string> = {}
+  if (data.dni !== undefined) {
+    body.dni = data.dni
+  }
+  if (data.firstName !== undefined || data.lastName !== undefined) {
+    body.full_name = `${data.firstName ?? ''} ${data.lastName ?? ''}`.trim()
+  }
+
+  try {
+    const response = await api.patch('/auth/users/me', body)
+    // El backend devuelve el usuario (UserResponse) directamente a nivel raíz,
+    // no envuelto bajo `user`. Lo tipamos como UpdateOwnIdentityResponse.
+    const user = (response.data as unknown) as UpdateOwnIdentityResponse
+    return { ...user, ok: true }
+  } catch (error) {
+    const status = (error as { response?: { status?: number } })?.response?.status
+    const dataResp = (error as { response?: { data?: unknown } })?.response?.data
+    const detail = extractErrorDetail(dataResp)
+
+    if (status === 409) {
+      throw new AdmissionServiceError(
+        409,
+        'No se pudo actualizar la identidad. ' + (detail ?? ''),
+        detail,
+      )
+    }
+    if (status === 401) {
+      throw new AdmissionServiceError(401, 'Sesión expirada. Inicie sesión nuevamente.', detail)
+    }
+    if (status === 422) {
+      throw new AdmissionServiceError(
+        422,
+        'El servidor rechazó los datos de identidad. Revise los campos e intente nuevamente.',
+        detail,
+      )
+    }
+    if (status === 500) {
+      throw new AdmissionServiceError(
+        500,
+        'Error interno del servidor al actualizar la identidad. Intente nuevamente más tarde.',
+        detail,
+      )
+    }
+    throw new AdmissionServiceError(
+      status ?? 0,
+      'No se pudo actualizar la identidad. Verifique su conexión e intente nuevamente.',
       detail,
     )
   }

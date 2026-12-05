@@ -2,14 +2,16 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AdmissionForm from './AdmissionForm';
-import { submitAdmission } from '../../../services/admissionService';
+import { submitAdmission, updateOwnIdentity } from '../../../services/admissionService';
 import type { AdmissionData } from '../schemas';
 
 vi.mock('../../../services/admissionService', () => ({
   submitAdmission: vi.fn(),
+  updateOwnIdentity: vi.fn(),
 }))
 
 const mockSubmitAdmission = vi.mocked(submitAdmission)
+const mockUpdateOwnIdentity = vi.mocked(updateOwnIdentity)
 
 const fullDraft: AdmissionData = {
   identification: {
@@ -334,6 +336,15 @@ describe('AdmissionForm', () => {
     beforeEach(() => {
       mockSubmitAdmission.mockReset()
       mockSubmitAdmission.mockResolvedValue({ ok: true, patient_id: 7 })
+      mockUpdateOwnIdentity.mockReset()
+      mockUpdateOwnIdentity.mockResolvedValue({
+        ok: true,
+        id: 7,
+        dni: '12345678901',
+        full_name: 'Juan Pérez',
+        role: 'patient',
+        is_active: true,
+      })
     })
 
     it('envía los datos al servicio con el patientId del usuario autenticado', async () => {
@@ -467,6 +478,63 @@ describe('AdmissionForm', () => {
       await waitFor(() => expect(screen.getByText(/no se encontró información del usuario/i)).toBeInTheDocument())
       expect(mockSubmitAdmission).not.toHaveBeenCalled()
       expect(localStorage.getItem('admission_form_draft')).not.toBeNull()
+    })
+
+    it('sincroniza la identidad mediante PATCH /auth/users/me antes de enviar la admisión', async () => {
+      setAuthenticatedUser(7)
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() => expect(mockUpdateOwnIdentity).toHaveBeenCalledTimes(1))
+      expect(mockUpdateOwnIdentity).toHaveBeenCalledWith({
+        dni: '12345678901',
+        firstName: 'Juan',
+        lastName: 'Pérez',
+      })
+      await waitFor(() => expect(mockSubmitAdmission).toHaveBeenCalledTimes(1))
+    })
+
+    it('error 409 de identidad verificada se muestra y no se envía la admisión', async () => {
+      mockUpdateOwnIdentity.mockRejectedValueOnce({
+        status: 409,
+        message:
+          'No se pudo actualizar la identidad. No se puede modificar la identidad de un usuario cuya identidad ya está verificada',
+        detail: 'No se puede modificar la identidad de un usuario cuya identidad ya está verificada',
+      })
+      setAuthenticatedUser(7)
+      await prefillDraftAndRender()
+      const user = userEvent.setup()
+
+      await goToLastStepAndSubmit(user)
+
+      await waitFor(() =>
+        expect(screen.getByText(/ya está verificada/i)).toBeInTheDocument(),
+      )
+      expect(mockSubmitAdmission).not.toHaveBeenCalled()
+      expect(localStorage.getItem('admission_form_draft')).not.toBeNull()
+    })
+
+    it('los campos de identidad quedan deshabilitados cuando el usuario ya está validado', async () => {
+      localStorage.setItem(
+        'user',
+        JSON.stringify({
+          id: 7,
+          dni: '12345678901',
+          full_name: 'Juan Pérez',
+          role: 'patient',
+          is_active: true,
+          identity_verified: true,
+        }),
+      )
+      render(<AdmissionForm />)
+
+      await waitFor(() => {
+        expect((screen.getByLabelText(/DNI/i) as HTMLInputElement).disabled).toBe(true)
+      })
+      expect((screen.getByLabelText(/Nombre/i) as HTMLInputElement).disabled).toBe(true)
+      expect((screen.getByLabelText(/Apellido/i) as HTMLInputElement).disabled).toBe(true)
     })
   });
 });
