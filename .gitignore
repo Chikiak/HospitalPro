@@ -32,6 +32,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# localStorage nativo de vitest (generado por --localstorage-file; no se commitea)
+frontend/.localstorage-test*
+
 # IDEs
 .vscode/
 .idea/
