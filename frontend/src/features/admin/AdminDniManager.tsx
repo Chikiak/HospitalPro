@@ -3,6 +3,7 @@ import { Plus, UserCheck, Search, ShieldAlert } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import api from '../../lib/api'
+import { isAdminVerified, verifyAdmin } from '../../lib/adminVerify'
 
 interface AdminDniManagerProps {
     adminPasswordProvider: () => Promise<string>
@@ -21,10 +22,17 @@ export default function AdminDniManager({ adminPasswordProvider }: AdminDniManag
             setIsLoading(true)
             setMessage(null)
             
-            const pass = await adminPasswordProvider()
+            // HP-07: step-up real de confirmación de administrador antes de la
+            // acción de escritura. Dentro de la ventana de gracia (5 min) no se
+            // vuelve a pedir la contraseña.
+            if (!isAdminVerified()) {
+                const pass = await adminPasswordProvider()
+                await verifyAdmin(pass) // 401/403 → se atrapa abajo y se aborta
+            }
             
+            // admin_password nunca viaja en el payload de escritura: el backend
+            // ya autenticó al administrador mediante /auth/verify-admin.
             await api.post('/admin/allowed-persons', {
-                admin_password: pass,
                 dni: dni,
                 full_name: fullName || null
             })
@@ -33,10 +41,13 @@ export default function AdminDniManager({ adminPasswordProvider }: AdminDniManag
             setDni('')
             setFullName('')
         } catch (error) {
-            console.error("Error adding DNI", error)
-            const err = error as { response?: { data?: { detail?: string } } }
-            const detail = err.response?.data?.detail || "Error al agregar DNI"
-            setMessage({ text: detail, type: 'error' })
+            const err = error as { response?: { status?: number; data?: { detail?: string } } }
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                setMessage({ text: 'Contraseña de administrador incorrecta. El DNI no se agregó.', type: 'error' })
+            } else {
+                const detail = err.response?.data?.detail || "Error al agregar DNI"
+                setMessage({ text: detail, type: 'error' })
+            }
         } finally {
             setIsLoading(false)
         }

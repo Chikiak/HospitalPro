@@ -3,6 +3,7 @@ import { Plus, Clock, Save, ArrowLeft, AlertTriangle } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import api from '../../lib/api'
+import { isAdminVerified, verifyAdmin } from '../../lib/adminVerify'
 
 // Types (Mirrors backend)
 interface DaySchedule {
@@ -106,15 +107,27 @@ export default function AdminScheduleManager({ adminPasswordProvider }: AdminSch
         const nameToCreate = newCategoryType === 'laboratory' ? 'Laboratorio' : newCategoryName
         if (!nameToCreate) return
         try {
-            const pass = await adminPasswordProvider()
+            // HP-07: step-up real de confirmación de administrador antes de la
+            // acción de escritura. Dentro de la ventana de gracia (5 min) no se
+            // vuelve a pedir la contraseña.
+            if (!isAdminVerified()) {
+                const pass = await adminPasswordProvider()
+                await verifyAdmin(pass) // 401/403 → se atrapa abajo y se aborta
+            }
+            // admin_password nunca viaja en el payload de escritura: el backend
+            // ya autenticó al administrador mediante /auth/verify-admin.
             await api.post('/admin/categories', {
-                admin_password: pass,
                 category_type: newCategoryType,
                 name: nameToCreate
             })
             fetchSchedules()
             setNewCategoryName('')
         } catch (error) {
+            const err = error as { response?: { status?: number } }
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                alert('Contraseña de administrador incorrecta. La categoría no se creó.')
+                return
+            }
             console.error("Failed to create category", error)
         }
     }
@@ -253,7 +266,13 @@ function CategoryEditor({ category, onBack, adminPasswordProvider }: { category:
 
     const handleSave = async () => {
         try {
-            const pass = await adminPasswordProvider()
+            // HP-07: step-up real de confirmación de administrador antes de la
+            // acción de escritura (desactivar/guardar horarios). Dentro de la
+            // ventana de gracia (5 min) no se vuelve a pedir la contraseña.
+            if (!isAdminVerified()) {
+                const pass = await adminPasswordProvider()
+                await verifyAdmin(pass) // 401/403 → se atrapa abajo y se aborta
+            }
             setIsSaving(true)
             const defaultMaxTurns = getDefaultMaxTurns()
 
@@ -273,7 +292,6 @@ function CategoryEditor({ category, onBack, adminPasswordProvider }: { category:
                             return { day, ok: true as const }
                         }
                         await api.post('/admin/schedules', {
-                            admin_password: pass,
                             category_type: category.type,
                             name: category.name,
                             day_of_week: sch.day_of_week,
@@ -306,6 +324,12 @@ function CategoryEditor({ category, onBack, adminPasswordProvider }: { category:
             setIsSaving(false)
             onBack()
         } catch (e) {
+            const err = e as { response?: { status?: number } }
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                setIsSaving(false)
+                alert('Contraseña de administrador incorrecta. Los cambios no se guardaron.')
+                return
+            }
             console.error(e)
             setIsSaving(false)
             alert("Error al guardar")

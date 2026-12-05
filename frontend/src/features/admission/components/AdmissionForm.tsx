@@ -20,7 +20,7 @@ import {
 import { Wizard, WizardProgressBar, WizardNavigation, useWizard } from './Wizard/WizardContext';
 import WizardStep from './Wizard/WizardStep';
 import { HeartPulse } from 'lucide-react';
-import { submitAdmission } from '../../../services/admissionService';
+import { submitAdmission, updateOwnIdentity, type AdmissionServiceError } from '../../../services/admissionService';
 
 const STORAGE_KEY = 'admission_form_draft';
 
@@ -29,7 +29,10 @@ const IdentificationStep: React.FC<{
   register: UseFormRegister<AdmissionData>;
   errors: FieldErrors<AdmissionData>;
   watch: UseFormWatch<AdmissionData>;
-}> = ({ register, errors, watch }) => {
+  /** Cuando la identidad del usuario ya está verificada, los campos de
+   * identidad (DNI, nombre, apellidos) se deshabilitan porque son inmutables. */
+  identityVerified?: boolean;
+}> = ({ register, errors, watch, identityVerified }) => {
   const { setCanGoNext } = useWizard();
 
   useEffect(() => {
@@ -50,6 +53,7 @@ const IdentificationStep: React.FC<{
           id="dni"
           type="text"
           {...register('identification.dni')}
+          disabled={identityVerified}
           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           placeholder="12345678"
         />
@@ -67,6 +71,7 @@ const IdentificationStep: React.FC<{
             id="firstName"
             type="text"
             {...register('identification.firstName')}
+            disabled={identityVerified}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             placeholder="Juan"
           />
@@ -83,6 +88,7 @@ const IdentificationStep: React.FC<{
             id="lastName"
             type="text"
             {...register('identification.lastName')}
+            disabled={identityVerified}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             placeholder="Pérez"
           />
@@ -462,6 +468,21 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle')
   const [submitMessage, setSubmitMessage] = useState('')
+  // ¿La identidad del usuario autenticado ya está verificada? Si es así, los
+  // campos de identidad (DNI, nombre, apellidos) no son editables. Se lee de
+  // la sesión de usuario (mismo objeto que se usa para obtener el userId).
+  const [identityVerified, setIdentityVerified] = useState<boolean | undefined>(undefined)
+  useEffect(() => {
+    const userStr = localStorage.getItem('user')
+    if (userStr) {
+      try {
+        const user = JSON.parse(userStr)
+        setIdentityVerified(!!(user && user.identity_verified))
+      } catch {
+        setIdentityVerified(false)
+      }
+    }
+  }, [])
   // Ref síncrona para prevenir el doble submit dentro del mismo tick (antes
   // de que React procese el re-render de useState/isSubmitting).
   const isSubmittingRef = useRef(false)
@@ -503,7 +524,26 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
         return
       }
 
-      // Envío real al servicio de admisión: PATCH /patients/{patientId}/medical-history
+      // 1. Sincronizar la identidad (DNI, nombre, apellidos) con el backend
+      //    antes de enviar la admisión. Si el usuario ya está validado (409),
+      //    se muestra el error y NO se envía la admisión.
+      const { dni, firstName, lastName } = data.identification
+      try {
+        await updateOwnIdentity({ dni, firstName, lastName })
+      } catch (identityErr) {
+        const err = identityErr as AdmissionServiceError
+        if (err.status === 409) {
+          setSubmitStatus('error')
+          setSubmitMessage(
+            err.detail ??
+              'No se pudo actualizar la identidad: ya está verificada o el DNI pertenece a un usuario validado.',
+          )
+          return
+        }
+        throw err
+      }
+
+      // 2. Envío real al servicio de admisión: PATCH /patients/{patientId}/medical-history
       // `currentMedications` es opcional en el esquema del form (AdmissionMedicalHistory
       // lo declara como `currentMedications?: string`) y admissionService lo acepta como
       // `string | undefined`, por lo que `data` (AdmissionData) es compatible con
@@ -553,7 +593,12 @@ const AdmissionFormContent: React.FC<AdmissionFormContentProps> = ({ formRef }) 
         title="Identificación del Paciente"
         description="Ingrese los datos personales del paciente"
       >
-        <IdentificationStep register={register} errors={errors} watch={watch} />
+        <IdentificationStep
+          register={register}
+          errors={errors}
+          watch={watch}
+          identityVerified={identityVerified}
+        />
       </WizardStep>
 
       <WizardStep
